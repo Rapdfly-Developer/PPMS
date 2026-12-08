@@ -21,6 +21,7 @@
  */
 
 import type { OptionalCategory } from "./consent";
+import { googleAnalytics } from "./ga";
 
 export interface ConsentService {
   id: string;
@@ -39,7 +40,7 @@ export interface SafeEvent {
   page?: string;
 }
 
-export const SERVICES: ConsentService[] = [];
+export const SERVICES: ConsentService[] = [googleAnalytics];
 
 /** localStorage keys that only exist to remember optional preferences. */
 export const FUNCTIONAL_STORAGE_KEYS = ["sidebar-collapsed"];

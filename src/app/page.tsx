@@ -69,7 +69,26 @@ const JSON_LD = {
   "@context": "https://schema.org",
   "@graph": [
     {
+      "@type": "Organization",
+      "@id": "https://ppmsai.com/#org",
+      name: "RAPDFLY PRIVATE LIMITED",
+      alternateName: "RF Health",
+      url: "https://ppmsai.com",
+      logo: "https://ppmsai.com/landing/logo-ppms-new.png",
+      address: { "@type": "PostalAddress", addressLocality: "Bangalore", addressRegion: "Karnataka", addressCountry: "IN" },
+      areaServed: { "@type": "Country", name: "India" },
+    },
+    {
+      "@type": "WebSite",
+      url: "https://ppmsai.com",
+      name: "RF Health",
+      inLanguage: "en-IN",
+      publisher: { "@id": "https://ppmsai.com/#org" },
+    },
+    {
       "@type": "SoftwareApplication",
+      areaServed: { "@type": "Country", name: "India" },
+      inLanguage: "en-IN",
       name: "RF Health",
       applicationCategory: "HealthApplication",
       operatingSystem: "Web",

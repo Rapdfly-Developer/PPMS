@@ -8,6 +8,15 @@ import { SplashOverlay } from "@/components/SplashOverlay";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://ppmsai.com"),
+  applicationName: "RF Health",
+  authors: [{ name: "RAPDFLY PRIVATE LIMITED" }],
+  other: {
+    "geo.region": "IN-KA",
+    "geo.placename": "Bangalore",
+    "content-language": "en-IN",
+  },
+  openGraph: { locale: "en_IN", siteName: "RF Health", type: "website" },
   title: "RF Health · Private Patient Management System",
   description: "Multi-hospital EMR & appointment platform for visiting ophthalmologists",
 };

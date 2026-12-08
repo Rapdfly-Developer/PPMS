@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { track } from "@/lib/consent/track";
 import { motion, useReducedMotion } from "framer-motion";
 import { EASE } from "./motion";
 import {
@@ -107,7 +108,7 @@ export function DemoForm() {
         body: JSON.stringify(fields),
       });
       const data = await res.json();
-      if (data.success) { setDone(true); }
+      if (data.success) { setDone(true); track("website_demo_submitted", { page: "/" }); }
       else setServerErr(data.error ?? "Something went wrong. Please try again.");
     } catch {
       setServerErr("Network error. Please check your connection and try again.");

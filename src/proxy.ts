@@ -130,5 +130,5 @@ export const config = {
   // `v2` is the standalone marketing site served statically from public/v2 —
   // it must stay publicly reachable, like the landing/ assets. `splash/` is the
   // app-launch animation, shown before anyone has signed in.
-  matcher: ["/((?!api/auth|api/upload|api/uploads|_next/static|_next/image|favicon.ico|landing/|splash/|v2).*)"],
+  matcher: ["/((?!api/auth|api/upload|api/uploads|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|llms.txt|landing/|splash/|v2).*)"],
 };

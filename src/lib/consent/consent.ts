@@ -6,7 +6,7 @@
  *              cookie (ppms_org), this consent cookie, and session-scoped app
  *              state. Never gated: Reject All keeps sign-in working.
  *   functional optional. Remembered UI preferences (e.g. collapsed sidebar).
- *   analytics  optional. None installed today (audited Oct 2026).
+ *   analytics  optional. Google Analytics 4 on the public marketing pages only.
  *   marketing  optional. None installed today (audited Oct 2026).
  *
  * Storage: one first-party cookie, `rf_consent`, holding only the four

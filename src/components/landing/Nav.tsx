@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { DURATION, EASE } from "./motion";
+import { track } from "@/lib/consent/track";
 
 const LINKS = [
   { label: "Records", href: "#emr" },
@@ -113,6 +114,7 @@ export function Nav() {
             </a>
             <a
               href="/license"
+              onClick={() => track("website_trial_clicked", { page: "/" })}
               className="group flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-950 py-1.5 pl-3.5 pr-1.5 text-[13px] font-semibold text-white transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.97] sm:gap-2 sm:pl-4 sm:text-[13.5px]"
             >
               Free trial
@@ -201,6 +203,7 @@ export function Nav() {
             >
               <a
                 href="/login"
+                onClick={() => track("website_trial_clicked", { page: "/" })}
                 className="rounded-full bg-emerald-950 px-6 py-4 text-center text-[15px] font-semibold text-white"
               >
                 Start 30-day free trial
