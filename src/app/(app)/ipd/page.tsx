@@ -28,7 +28,9 @@ export default async function IpdPage() {
     },
   });
 
-  const rows: IpdRow[] = admissions.map((a) => ({
+  // Each patient is listed once: their latest admission (admissions are newest first)
+  const seenAdmitted = new Set<string>();
+  const rows: IpdRow[] = admissions.filter((a) => !seenAdmitted.has(a.patientId) && !!seenAdmitted.add(a.patientId)).map((a) => ({
     id: a.id,
     patient: { ...a.visit.patient, udid: a.visit.patient.udid ?? a.visit.patient.id },
     doctor: a.visit.doctor.name,
@@ -73,6 +75,8 @@ export default async function IpdPage() {
   });
   const upcoming: UpcomingRow[] = partial
     .filter((r) => !admitted.some((a) => a.counsellingVisitId === r.visitId || (a.patientId === r.visit.patientId && a.status !== "DISCHARGED")))
+    // Each patient is listed once (their nearest surgery date)
+    .filter((r, i, all) => all.findIndex((x) => x.visit.patientId === r.visit.patientId) === i)
     .map((r) => ({
       visitId: r.visitId,
       visitDate: r.visit.date.toISOString(),

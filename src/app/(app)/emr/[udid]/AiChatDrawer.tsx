@@ -292,7 +292,7 @@ export function AiChatDrawer({
   return (
     <motion.div
       role="dialog"
-      aria-label="AI Chat"
+      aria-label="Vili Chat"
       initial={{ opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ type: "spring", stiffness: 380, damping: 30 }}
@@ -328,7 +328,7 @@ export function AiChatDrawer({
           />
         </span>
         <div className="min-w-0 flex-1 leading-tight">
-          <h2 className="text-sm font-bold tracking-tight">AI Chat</h2>
+          <h2 className="text-sm font-bold tracking-tight">Vili Chat</h2>
           <p className="text-micro text-white/70">Guidance only</p>
         </div>
         {messages.length > 0 && (
@@ -351,7 +351,7 @@ export function AiChatDrawer({
         </button>
         <button
           onClick={onClose}
-          aria-label="Close AI Chat"
+          aria-label="Close Vili Chat"
           className="shrink-0 h-7 w-7 inline-flex items-center justify-center rounded-full text-white/80 hover:bg-white/15 hover:text-white active:scale-95 transition-all"
         >
           <X size={15} />

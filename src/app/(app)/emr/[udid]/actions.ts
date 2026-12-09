@@ -948,6 +948,13 @@ export async function saveAdmission(
     }
   }
 
+  // A patient who is already admitted (not yet discharged) can't be admitted again
+  const activeAdmission = await prisma.ipdAdmission.findFirst({
+    where: { patientId: visit.patientId, visitId: { not: visitId }, status: { not: "DISCHARGED" } },
+    select: { id: true },
+  });
+  if (activeAdmission) return { error: "This patient is already admitted in IPD and can't be admitted again until discharged." };
+
   const fields = {
     admissionType: data.type,
     admissionTypeOther: data.type === "OTHERS" ? data.other.trim() : null,
