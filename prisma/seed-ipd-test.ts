@@ -30,9 +30,6 @@ const PEOPLE: {
   { name: "Kavitha Subramanian", age: 54, sex: "FEMALE", mobile: "9840000004", city: "Trichy", stage: "PREOP_WARD", complaint: "Floaters and flashes, left eye",
     dx: ["H33.0", "Retinal detachment with retinal break", "LE"], surgery: "Vitrectomy with silicone oil", eye: "LE", anaesthesia: "GA", implant: "Silicone oil 1000cs",
     ward: "B", floor: "1", reason: "Pre-operative admission for retinal surgery", amount: 85000, advance: 40000 },
-  { name: "Gopalakrishnan S", age: 71, sex: "MALE", mobile: "9840000005", city: "Salem", stage: "IN_OT", complaint: "Painful red eye, high pressure",
-    dx: ["H40.2", "Primary angle-closure glaucoma", "LE"], surgery: "Trabeculectomy", eye: "LE", anaesthesia: "LOCAL",
-    ward: "A", floor: "2", reason: "Surgical admission for glaucoma", amount: 45000, advance: 20000 },
   { name: "Divya Prakash", age: 38, sex: "FEMALE", mobile: "9840000006", city: "Chennai", stage: "POSTOP", complaint: "Sudden loss of vision, right eye",
     dx: ["H33.0", "Retinal detachment with retinal break", "RE"], surgery: "Scleral buckle", eye: "RE", anaesthesia: "GA", implant: "Silicone band",
     ward: "B", floor: "1", reason: "Surgical admission for retinal detachment", amount: 72000, advance: 30000 },
@@ -43,11 +40,6 @@ const PEOPLE: {
     dx: ["H16.0", "Corneal ulcer", "RE"], ward: "C", floor: "1", reason: "Intensive topical antibiotics and monitoring for corneal ulcer", amount: 18000, advance: 8000 },
   { name: "Senthil Kumar", age: 52, sex: "MALE", mobile: "9840000009", city: "Erode", stage: "CONSERVATIVE", complaint: "Sudden eye pain, headache and halos",
     dx: ["H40.2", "Primary angle-closure glaucoma", "OU"], ward: "C", floor: "1", reason: "IOP control and monitoring", amount: 15000, advance: 5000 },
-  { name: "Pushpa Devi", age: 69, sex: "FEMALE", mobile: "9840000010", city: "Chennai", stage: "DISCHARGED_POSTOP", complaint: "Blurred vision, both eyes",
-    dx: ["H25.1", "Senile nuclear cataract", "RE"], surgery: "Phacoemulsification with IOL", eye: "RE", anaesthesia: "TOPICAL", implant: "Monofocal foldable IOL",
-    ward: "A", floor: "2", reason: "Surgical admission for cataract", amount: 25000, advance: 25000 },
-  { name: "Vignesh Anand", age: 29, sex: "MALE", mobile: "9840000011", city: "Chennai", stage: "DISCHARGED_CONSERVATIVE", complaint: "Chemical splash injury, both eyes",
-    dx: ["T26.6", "Corrosion of cornea and conjunctival sac", "OU"], ward: "C", floor: "1", reason: "Observation and irrigation after chemical injury", amount: 12000, advance: 12000 },
 ];
 
 async function main() {
