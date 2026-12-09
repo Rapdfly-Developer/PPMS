@@ -158,7 +158,7 @@ export const LACRIMAL_SAC_CHIPS = [
  * visit summaries). The data, actions and components are kept; set to false
  * to show them again.
  */
-export const HIDE_DIPLOPIA_HESS = true;
+export const HIDE_DIPLOPIA_HESS = false;
 
 export const DIPLOPIA_POSITIONS = [
   "Up-Right", "Up", "Up-Left",
