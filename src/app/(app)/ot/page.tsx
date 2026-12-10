@@ -58,5 +58,5 @@ export default async function OtPage() {
     };
   });
 
-  return <OtClient rows={rows} canArrange={userCan(user, "ot.arrange")} />;
+  return <OtClient rows={rows} canArrange={userCan(user, "ot.arrange")} canProfile={userCan(user, "patients.view")} />;
 }

@@ -6,7 +6,7 @@ import {
   addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, isSameMonth, startOfMonth, startOfWeek,
 } from "date-fns";
 import {
-  Scissors, Search, Filter, X, User, CalendarDays, ChevronRight, ChevronLeft, Clock, Layers, ArrowUp, ArrowDown, AlertTriangle,
+  Scissors, Search, Filter, X, User, CalendarDays, ChevronRight, ChevronLeft, Clock, Layers, ArrowUp, ArrowDown, AlertTriangle, CheckCircle2,
 } from "lucide-react";
 import { TealSelect } from "@/components/ui/TealSelect";
 import { fileHref } from "@/lib/file-href";
@@ -38,7 +38,7 @@ export interface OtRow {
   eventful: boolean;
 }
 
-type Card = "TODAY" | "UPCOMING" | "OVERALL";
+type Card = "TODAY" | "UPCOMING" | "OVERALL" | "COMPLETED";
 const SEX_SHORT: Record<string, string> = { MALE: "M", FEMALE: "F", OTHER: "O" };
 const day = (iso: string | null) => (iso ? format(new Date(iso), "d MMM yyyy, EEE") : null);
 const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : null);
@@ -203,7 +203,7 @@ function Calendar({ rows, month, onMonth, selected, onSelect }: {
   );
 }
 
-export function OtClient({ rows, canArrange }: { rows: OtRow[]; canArrange: boolean }) {
+export function OtClient({ rows, canArrange, canProfile }: { rows: OtRow[]; canArrange: boolean; canProfile: boolean }) {
   const router = useRouter();
   const [card, setCard] = useState<Card>("TODAY");
   const [search, setSearch] = useState("");
@@ -251,6 +251,9 @@ export function OtClient({ rows, canArrange }: { rows: OtRow[]; canArrange: bool
     });
     return [...list].sort((a, b) => (otDate(b) ?? "").localeCompare(otDate(a) ?? ""));
   }, [reached, calDay, month]);
+  // Completed: operations finished (not aborted), newest first; they open on their OT notes
+  const completedList = useMemo(() => [...reached.filter((r) => r.stage === "DONE")]
+    .sort((a, b) => (b.endedAt ?? otDate(b) ?? "").localeCompare(a.endedAt ?? otDate(a) ?? "")), [reached]);
 
   const move = (list: OtRow[]) => (from: number, to: number) => {
     const ids = list.map((r) => r.id);
@@ -261,6 +264,8 @@ export function OtClient({ rows, canArrange }: { rows: OtRow[]; canArrange: bool
   };
 
   const open = (r: OtRow) => router.push(`/ot/${r.id}`);
+  // Completed: the patient profile first; its Open OT Notes button opens the notes
+  const openProfile = (r: OtRow) => (canProfile ? router.push(`/patients/${r.patient.udid}?source=ot&ot=${r.id}&returnTo=${encodeURIComponent("/ot")}`) : open(r));
   const filtersActive = !!(search || stageFilter !== "ALL" || dateFrom || dateTo);
   const dateInputCls = "px-3 py-2 text-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-400)] focus:border-transparent";
   const inOtNow = rows.filter((r) => r.ipdStatus === "IN_OT").length;
@@ -292,10 +297,11 @@ export function OtClient({ rows, canArrange }: { rows: OtRow[]; canArrange: bool
         </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-3 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         <StatCard label="Today · OT list" count={todayList.length} icon={<Clock size={17} className="text-violet-600" />} accent="text-violet-700" iconBg="bg-violet-50" onClick={() => setCard("TODAY")} active={card === "TODAY"} />
         <StatCard label="Upcoming · pre-op in ward" count={upcomingList.length} icon={<CalendarDays size={17} className="text-[var(--color-ink-500)]" />} accent="text-[var(--color-ink-700)]" iconBg="bg-[var(--color-surface-sunken)]" onClick={() => setCard("UPCOMING")} active={card === "UPCOMING"} dashed />
         <StatCard label="Overall · calendar" count={reached.length} icon={<Layers size={17} className="text-[var(--color-primary-600)]" />} accent="text-[var(--color-primary-700)]" iconBg="bg-[var(--color-primary-50)]" onClick={() => setCard("OVERALL")} active={card === "OVERALL"} />
+        <StatCard label="Completed OT" count={completedList.length} icon={<CheckCircle2 size={17} className="text-emerald-600" />} accent="text-emerald-700" iconBg="bg-emerald-50" onClick={() => setCard("COMPLETED")} active={card === "COMPLETED"} />
       </div>
 
       {showFilters && (
@@ -366,6 +372,40 @@ export function OtClient({ rows, canArrange }: { rows: OtRow[]; canArrange: bool
                       </div>
                     </div>
                     <div className="flex-1 min-w-0 hidden sm:block"><SurgeryLine r={r} /></div>
+                    <StagePill r={r} />
+                    <ChevronRight size={16} className="shrink-0 text-[var(--color-ink-300)]" />
+                  </div>
+                ))}
+              </div>
+            )}
+        </>
+      )}
+
+      {card === "COMPLETED" && (
+        <>
+          <p className="text-caption sm:text-xs text-[var(--color-ink-400)] mb-3 mt-2">
+            Completed operations, newest first. Open one for the patient profile, then Open OT Notes · showing {completedList.length}
+          </p>
+          {completedList.length === 0
+            ? empty("No completed operations", "Patients show here once their operation is completed.")
+            : (
+              <div className="space-y-2">
+                {completedList.map((r) => (
+                  <div key={r.id} onClick={() => openProfile(r)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") openProfile(r); }}
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 cursor-pointer hover:border-[var(--color-primary-300)] hover:shadow-sm transition-colors">
+                    <div className="flex items-center gap-2.5 min-w-0 w-48 shrink-0">
+                      <Avatar r={r} />
+                      <div className="min-w-0">
+                        <p className="text-label sm:text-sm font-semibold text-[var(--color-ink-900)] truncate">{r.patient.name}</p>
+                        <p className="text-caption text-[var(--color-ink-400)] mt-0.5">{r.patient.uhid ?? r.patient.udid} · {r.patient.age}y/{SEX_SHORT[r.patient.sex] ?? r.patient.sex}</p>
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0 hidden sm:block"><SurgeryLine r={r} /></div>
+                    <div className="hidden md:flex flex-col items-end text-caption text-[var(--color-ink-500)] shrink-0 w-40">
+                      <span className="font-semibold text-[var(--color-ink-700)]">{day(otDate(r))}</span>
+                      {r.begunAt && r.endedAt ? <span>{time(r.begunAt)} to {time(r.endedAt)}</span> : r.endedAt ? <span>Ended {time(r.endedAt)}</span> : null}
+                      <span>{r.doctor}</span>
+                    </div>
                     <StagePill r={r} />
                     <ChevronRight size={16} className="shrink-0 text-[var(--color-ink-300)]" />
                   </div>

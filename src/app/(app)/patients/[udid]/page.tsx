@@ -28,10 +28,10 @@ export default async function PatientProfilePage({
   searchParams,
 }: {
   params: Promise<{ udid: string }>;
-  searchParams: Promise<{ returnTo?: string; source?: string }>;
+  searchParams: Promise<{ returnTo?: string; source?: string; ot?: string }>;
 }) {
   const { udid } = await params;
-  const { returnTo, source } = await searchParams;
+  const { returnTo, source, ot } = await searchParams;
   // Today's Visit is only accessible from OPD Queue and Patient Library,
   // not from the Appointments module or OPD Partial Dispense.
   const showTodayVisit = source !== "appointments" && source !== "partial-dispense";
@@ -372,6 +372,18 @@ export default async function PatientProfilePage({
       ipdCreate = { admissionId: adm.id, type: adm.admissionType, hasCounselling: !!adm.counsellingVisitId, visitDate: adm.visit.date.toISOString() };
     }
   }
+  // Opened from OT: "Open OT Notes" takes the user back to the operation's OT notes
+  let ipdFileLabel: string | undefined;
+  if (source === "ot" && userCan(user, "ot.view")) {
+    const otScope = await visitRecordScope(user);
+    const fromId = ot || returnTo?.match(/^\/ot\/([^/?#]+)/)?.[1];
+    const adm = otScope ? await prisma.ipdAdmission.findFirst({
+      where: { patientId: patient.id, shiftedToOtAt: { not: null }, visit: { ...otScope, finalizedAt: { not: null } }, ...(fromId ? { id: fromId } : {}) },
+      orderBy: { shiftedToOtAt: "desc" },
+      select: { id: true },
+    }) : null;
+    if (adm) { ipdFileHref = `/ot/${adm.id}`; ipdFileLabel = "Open OT Notes"; }
+  }
 
   return (
     <div className="fade-in pb-12">
@@ -570,6 +582,7 @@ export default async function PatientProfilePage({
           allowEmrEdit={source !== "total-dispensed"}
             showTodayVisit={showTodayVisit}
             ipdFileHref={ipdFileHref}
+            ipdFileLabel={ipdFileLabel}
             ipdCreate={ipdCreate}
             timelineEntries={timelineEntries}
             todayVisitSummary={todayVisitSummary}

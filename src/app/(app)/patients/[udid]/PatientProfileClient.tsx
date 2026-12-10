@@ -824,6 +824,7 @@ export function PatientProfileClient({
   canOpenTodayVisit = false,
   showTodayVisit = true,
   ipdFileHref = null,
+  ipdFileLabel = "Open Patient File",
   ipdCreate = null,
   allowEmrEdit = true,
   timelineEntries = [],
@@ -843,6 +844,8 @@ export function PatientProfileClient({
   showTodayVisit?: boolean;
   /** Set when opened from IPD: shows "Open Patient File" instead of the visit buttons. */
   ipdFileHref?: string | null;
+  /** The file button's text: "Open OT Notes" when opened from OT. */
+  ipdFileLabel?: string;
   /** Set when the IPD file is not created yet: the button reads "Create Patient File". */
   ipdCreate?: { admissionId: string; type: string; hasCounselling: boolean; visitDate: string } | null;
   /** False when navigating from the Total Dispensed card — EMR is view-only, no edit allowed. */
@@ -927,7 +930,7 @@ export function PatientProfileClient({
             className="flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-[var(--color-primary-800)] text-white hover:bg-[var(--color-primary-900)] transition-colors shadow-sm"
           >
             <FolderOpen size={16} />
-            Open Patient File
+            {ipdFileLabel}
           </Link>
         ) : null}
 

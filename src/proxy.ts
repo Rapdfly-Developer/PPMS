@@ -67,7 +67,8 @@ export default auth((req) => {
   // preview hosts are included so the routing can be checked before release.
   // Local development (localhost or a LAN IP such as 192.168.x.x:3000) keeps the app's own landing page,
   // so its Sign in stays on the local app instead of going to ppmsai.com.
-  const isLocalDev = isLocalhost || /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(host) || host.startsWith("[");
+  // The Phase 2 staging site (ppmsai.vercel.app) is treated the same way.
+  const isLocalDev = isLocalhost || /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(host) || host.startsWith("[") || host === "ppmsai.vercel.app";
   const isMainHost = !isLocalDev && (!subdomain || subdomain === "www" || subdomain === "ppmsai" || host.endsWith(".vercel.app"));
   if (isMainHost &&(req.method === "GET" || req.method === "HEAD")) {
     const sitePath = marketingSitePath(pathname, {
