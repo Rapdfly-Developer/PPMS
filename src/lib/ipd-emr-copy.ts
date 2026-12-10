@@ -5,7 +5,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface IpdValues { postOpMeds: string; surgeryName: string; surgeryDate: string; surgeon?: string; dischargeNote: string }
+export interface IpdValues { postOpMeds: string; surgeryName: string; surgeryDate: string; surgeon?: string; dischargeNote: string; /** Plan re-operation: in view of */ reOperation?: string }
 
 export interface EmrCopy {
   v: 2;
@@ -123,7 +123,7 @@ const flat = (x: unknown): string => {
 };
 const eyes = (re: string, le: string) => [re && `RE ${re}`, le && `LE ${le}`].filter(Boolean).join(", ");
 const dayOf = (s: string) => { const d = new Date(s.length === 10 ? `${s}T00:00:00` : s); return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); };
-const medLine = (m: { name: string; dose?: string; eye?: string; frequency?: string }) => [m.name, m.dose, m.eye, m.frequency].filter(Boolean).join(" ");
+const medLine = (m: { name: string; dose?: string; eye?: string; frequency?: string }) => [m.eye, m.name, m.dose, m.frequency].filter(Boolean).join(" ");
 
 /** The plain-text form of a note ("Label: value" lines), kept in the note's text column. */
 export function noteText(copy: EmrCopy, change?: { added: string[]; stopped: string[] }): string {
@@ -135,7 +135,7 @@ export function noteText(copy: EmrCopy, change?: { added: string[]; stopped: str
   const ant = eyes(flat(v.anteriorSegment?.re), flat(v.anteriorSegment?.le));
   const post = eyes(flat(v.posteriorSegment?.re), flat(v.posteriorSegment?.le));
   const findings = [ant && `Anterior: ${ant}`, post && `Posterior: ${post}`].filter(Boolean).join(". ");
-  const dispo = [v.followUpDate ? `Follow up review ${dayOf(String(v.followUpDate).slice(0, 10))}` : "", copy.ipd.dischargeNote ? `Discharge: ${copy.ipd.dischargeNote}` : ""].filter(Boolean).join("; ");
+  const dispo = [v.followUpDate ? `Follow up review ${dayOf(String(v.followUpDate).slice(0, 10))}` : "", copy.ipd.reOperation ? `Plan re-operation in view of ${copy.ipd.reOperation}` : "", copy.ipd.dischargeNote ? `Discharge: ${copy.ipd.dischargeNote}` : ""].filter(Boolean).join("; ");
   const surgery = [copy.ipd.surgeryName, copy.ipd.surgeryDate && dayOf(copy.ipd.surgeryDate)].filter(Boolean).join(" on ");
   return [
     ge.chiefComplaint && `Complaints: ${ge.chiefComplaint}`,
@@ -162,7 +162,7 @@ export function noteEmrData(copy: EmrCopy): Record<string, any> {
       pastMedicalHistory: JSON.stringify(surgery ? [{ name: `Surgery: ${surgery}` }] : []),
     },
     diagnoses: [], investigationOrders: [], counsellingRecord: null,
-    adviseNotes: [v.adviseNotes, copy.ipd.dischargeNote && `Discharge: ${copy.ipd.dischargeNote}`].filter(Boolean).join("\n") || null,
+    adviseNotes: [v.adviseNotes, copy.ipd.reOperation && `Plan re-operation in view of ${copy.ipd.reOperation}`, copy.ipd.dischargeNote && `Discharge: ${copy.ipd.dischargeNote}`].filter(Boolean).join("\n") || null,
     medications: medsOf(copy).map((m, i) => ({ id: m.id ?? `m${i}`, drugName: m.name, dosage: m.dose, frequency: m.frequency, duration: "", instructions: m.instructions, route: m.route, laterality: m.eye })),
   };
 }
@@ -187,6 +187,7 @@ export function noteSummaryProse(copy: EmrCopy): string {
   if (meds.length) bits.push(`Medications: ${meds.map(medLine).join("; ")}.`);
   if (v.adviseNotes) bits.push(`Advice: ${v.adviseNotes}.`);
   if (v.followUpDate) bits.push(`Follow up review on ${dayOf(String(v.followUpDate).slice(0, 10))}.`);
+  if (copy.ipd.reOperation) bits.push(`Plan re-operation in view of ${copy.ipd.reOperation}.`);
   if (copy.ipd.dischargeNote) bits.push(`Discharge: ${copy.ipd.dischargeNote}.`);
   return bits.join(" ") || "No details were recorded in this note.";
 }

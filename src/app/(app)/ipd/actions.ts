@@ -677,7 +677,7 @@ export async function finalizeDoctorNote(admissionId: string, noteId: string | n
   drugs = drugs.map((d, i) => {
     const id = d.id ?? `d${i}`;
     if (!stop.has(id) || d.stopped) return d;
-    stopped.push([d.name, d.dose, d.eye, d.frequency].filter(Boolean).join(" "));
+    stopped.push([d.eye, d.name, d.dose, d.frequency].filter(Boolean).join(" "));
     return { ...d, id, stopped: true, stoppedBy: user.name, stoppedAt: now.toISOString() };
   });
   const today = new Date(now.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
@@ -685,7 +685,7 @@ export async function finalizeDoctorNote(admissionId: string, noteId: string | n
   for (const m of meds.add.slice(0, 20)) {
     const name = m.name.trim().slice(0, 200);
     if (!name || drugs.some((d) => !d.stopped && d.name.trim().toLowerCase() === name.toLowerCase())) continue;
-    added.push([name, m.dose, m.eye, m.frequency].filter(Boolean).join(" "));
+    added.push([m.eye, name, m.dose, m.frequency].filter(Boolean).join(" "));
     drugs.push({ id: `n${now.getTime().toString(36)}${Math.random().toString(36).slice(2, 7)}`, name, dose: m.dose.slice(0, 100), route: m.route.slice(0, 50), eye: m.eye.slice(0, 5), frequency: m.frequency.slice(0, 100), instructions: m.instructions.slice(0, 500), start: today, orderedBy: user.name, stopped: false });
   }
   if (added.length || stopped.length) {

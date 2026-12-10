@@ -5,7 +5,7 @@
 // Follow up review / Discharge disposition in the Plan tab.
 
 import { useState } from "react";
-import { CalendarCheck, LogOut, Pill, Share2, X } from "lucide-react";
+import { CalendarCheck, LogOut, Pill, RotateCcw, Share2, X } from "lucide-react";
 import { MedicationEntry } from "@/components/emr/MedicationEntry";
 import type { PostOpMed } from "@/lib/ipd-emr-copy";
 import { Card } from "@/components/ui/Card";
@@ -125,11 +125,12 @@ export function IpdHpiCard({ readOnly, extra }: { readOnly: boolean; /** Shown i
 /** Plan tab disposition for the notes: Follow up review or Discharge. */
 export function IpdDispositionCard({ visit, udid, readOnly }: { visit: any; udid: string; readOnly: boolean }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const ipd = useIpdNote();
-  const [panel, setPanel] = useState<"" | "follow" | "referral" | "discharge">(() => (visit.followUpDate || visit.inViewOf ? "follow" : visit.referralEnabled ? "referral" : ipd?.values.dischargeNote ? "discharge" : ""));
+  const [panel, setPanel] = useState<"" | "follow" | "referral" | "reop" | "discharge">(() => (visit.followUpDate || visit.inViewOf ? "follow" : visit.referralEnabled ? "referral" : ipd?.values.reOperation ? "reop" : ipd?.values.dischargeNote ? "discharge" : ""));
   const note = useSaved(ipd?.values.dischargeNote ?? "", (v) => void ipd?.save({ dischargeNote: v }));
+  const reop = useSaved(ipd?.values.reOperation ?? "", (v) => void ipd?.save({ reOperation: v }));
   if (!ipd) return null;
   const [blockedShown, setBlockedShown] = useState(false);
-  const toggle = (p: "follow" | "referral" | "discharge") => setPanel((cur) => (cur === p ? "" : p));
+  const toggle = (p: "follow" | "referral" | "reop" | "discharge") => setPanel((cur) => (cur === p ? "" : p));
   return (
     <Card>
       <p className="mb-3 text-label font-medium text-[var(--color-ink-700)] sm:text-sm">Patient Disposition</p>
@@ -137,6 +138,7 @@ export function IpdDispositionCard({ visit, udid, readOnly }: { visit: any; udid
         <div className="mb-2 flex flex-wrap gap-3">
           <DispositionToggle icon={<CalendarCheck size={16} />} label="Follow up review" active={panel === "follow"} onClick={() => toggle("follow")} />
           <DispositionToggle icon={<Share2 size={16} />} label="Referral" active={panel === "referral"} onClick={() => toggle("referral")} />
+          <DispositionToggle icon={<RotateCcw size={16} />} label="Plan re-operation" active={panel === "reop"} onClick={() => toggle("reop")} />
           <DispositionToggle icon={<LogOut size={16} />} label="Discharge" active={panel === "discharge"} onClick={() => (ipd.onDischarge ? ipd.onDischarge() : ipd.dischargeBlock ? setBlockedShown((v) => !v) : toggle("discharge"))} />
         </div>
       )}
@@ -149,6 +151,15 @@ export function IpdDispositionCard({ visit, udid, readOnly }: { visit: any; udid
         )}
         {(panel === "referral" || (readOnly && visit.referralEnabled)) && (
           <fieldset disabled={readOnly} className="m-0 min-w-0 border-0 p-0"><ReferralPanel visit={visit} udid={udid} /></fieldset>
+        )}
+        {(panel === "reop" || (readOnly && ipd.values.reOperation)) && (
+          <div className="rounded-xl border border-[var(--color-border)] p-4">
+            <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Plan re-operation</p>
+            <div className="flex items-start gap-3">
+              <p className="w-24 shrink-0 pt-2.5 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">In View Of</p>
+              <textarea {...reop} onChange={(e) => reop.onChange(e.target.value)} disabled={readOnly} rows={2} placeholder="Reason for re-operation" className={box} />
+            </div>
+          </div>
         )}
         {(panel === "discharge" || (readOnly && ipd.values.dischargeNote)) && (
           <div className="rounded-xl border border-[var(--color-border)] p-4">

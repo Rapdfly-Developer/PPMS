@@ -44,6 +44,8 @@ import { SurgeryInline } from "@/components/ui/SurgeryInline";
 import { ALL_IMPLANTS, ANAESTHESIA_OPTIONS, SURGERY_OPTIONS, type PaymentDoc } from "@/lib/counselling";
 import { useVisitSummaryState, VisitSummaryTabBody } from "../../patients/[udid]/VisitSummaryTabs";
 import { DischargeEditor, type DischargeContext } from "./DischargeEditor";
+import type { LatestVisit } from "./EmrSummaryView";
+import type { LastDoctorNote } from "@/lib/ipd";
 import { ChromeTabBar, applyOrder, useSavedList, type ChromeTab } from "@/components/ui/ChromeTabBar";
 import { DischargeDocument, type DischargeHeader } from "./DischargeDocument";
 import { OtNotesView } from "./OtNotesView";
@@ -104,6 +106,8 @@ export interface FileData {
   shiftedToOtAt: string | null;
   returnedFromOtAt: string | null;
   dischargedAt: string | null;
+  /** The patient's latest EMR visit (up to the discharge): the discharge summary's EMR summary. */
+  latestVisit: LatestVisit | null;
   dischargedBy: string | null;
   dischargeNotes: string | null;
   payment: { type: string | null; mode: string | null; scheme: string | null; policy: string | null; eligibleBy: string | null; eligibleAt: string | null } | null;
@@ -589,15 +593,19 @@ const ACTIVITY_KINDS: Record<FileData["activity"][number]["kind"], { label: stri
 
 /* ── Header dialogs ────────────────────────────────────────────────────── */
 
+const GENDER_WARDS = ["MALE", "FEMALE"];
+
 function DetailsDialog({ d, onClose, onDone }: { d: FileData; onClose: () => void; onDone: () => void }) {
   const [ward, setWard] = useState(d.ward ?? "");
-  const [wardType, setWardType] = useState(d.wardType ?? "");
+  // Male / Female ward follow the patient's gender; only the other types are picked here
+  const genderWard = d.patient.sex === "MALE" ? "MALE" : d.patient.sex === "FEMALE" ? "FEMALE" : "";
+  const [wardType, setWardType] = useState(d.wardType && !GENDER_WARDS.includes(d.wardType) ? d.wardType : "");
   const [floor, setFloor] = useState(d.floor ?? "");
   const [fileNo, setFileNo] = useState(d.fileNo ?? "");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   const save = () => start(async () => {
-    const r = await updateAdmissionDetails(d.id, { ward, wardType, floor, fileNo, expectedDischarge: istInput(d.expectedDischarge) });
+    const r = await updateAdmissionDetails(d.id, { ward, wardType: wardType || genderWard, floor, fileNo, expectedDischarge: istInput(d.expectedDischarge) });
     if (r.error) setError(r.error); else onDone();
   });
   return (
@@ -609,7 +617,7 @@ function DetailsDialog({ d, onClose, onDone }: { d: FileData; onClose: () => voi
         <div className="col-span-2">
           <label className={labelCls}>Ward Type</label>
           <div className="flex flex-wrap gap-2">
-            {Object.entries(WARD_TYPE_LABEL).map(([k, l]) => (
+            {Object.entries(WARD_TYPE_LABEL).filter(([k]) => !GENDER_WARDS.includes(k)).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setWardType(wardType === k ? "" : k)}
                 className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${wardType === k ? "bg-[var(--color-primary-600)] border-[var(--color-primary-600)] text-white" : "border-[var(--color-border)] text-[var(--color-ink-600)] hover:bg-[var(--color-primary-50)]"}`}>{l}</button>
             ))}
@@ -773,10 +781,18 @@ function FitPage({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** The last signed doctor's note (the notes come newest first). */
+function lastDoctorNote(d: FileData): LastDoctorNote | null {
+  const n = d.doctorNotes.find((x) => isEmrCopy(x.data));
+  return n && isEmrCopy(n.data) ? { at: n.at, by: n.by, copy: n.data } : null;
+}
+
 export function dischargeHeader(d: FileData): DischargeHeader {
   const discharge = d.forms.find((f) => f.key === "discharge");
   return {
     ...d.letterhead, specialty: null, email: null,
+    latestVisit: d.latestVisit,
+    lastNote: lastDoctorNote(d),
     patient: d.patient,
     fileNo: d.fileNo, ward: d.ward, wardType: d.wardType, floor: d.floor,
     type: d.type, typeOther: d.typeOther,
@@ -799,6 +815,9 @@ export function dischargeCtx(d: FileData): DischargeContext {
     drugs: Array.isArray(t?.drugs) ? t.drugs.filter((dr: { stopped?: boolean }) => !dr.stopped) : [],
     signed: d.status === "DISCHARGED" && d.dischargedBy && d.dischargedAt ? { by: d.dischargedBy, at: discharge?.frozenAt ?? d.dischargedAt } : null,
     draft: d.defaults.discharge as DischargeData,
+    latestVisit: d.latestVisit,
+    lastNote: lastDoctorNote(d),
+    header: dischargeHeader(d),
   };
 }
 
@@ -950,6 +969,8 @@ export function PatientFile({ data: d, can }: { data: FileData; can: Can }) {
   });
 
   const selItem = items.find((i) => i.key === sel);
+  // The surgery shows only for Pre-op admissions; other types show the diagnosis
+  const showSurgery = d.type === "PRE_OP" && !!d.surgery;
 
   return (
     <div className="fade-in pb-24">
@@ -1031,9 +1052,9 @@ export function PatientFile({ data: d, can }: { data: FileData; can: Can }) {
             {/* Right: surgery (or admission) | dates, in one glass panel */}
             <div className="lg:w-[52%] shrink-0 rounded-2xl bg-white/[0.08] ring-1 ring-white/15 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]">
               <div className="min-w-0 px-4 py-3">
-                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/50">{d.surgery ? "Surgery" : d.diagnoses.length > 0 ? "Diagnosis" : "Admission"}</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/50">{showSurgery ? "Surgery" : d.diagnoses.length > 0 ? "Diagnosis" : "Admission"}</p>
                 <p className="mt-1 text-base sm:text-lg font-bold text-white leading-snug">
-                  {d.surgery ? (
+                  {showSurgery ? (
                     <>
                       {d.laterality && (
                         <span className="mr-2 inline-flex items-center rounded-md bg-white px-1.5 py-px align-[3px] text-xs font-extrabold text-[#0A6C6C]">{d.laterality}</span>
@@ -1046,9 +1067,15 @@ export function PatientFile({ data: d, can }: { data: FileData; can: Can }) {
                         </span>
                       )}
                     </>
-                  ) : d.diagnoses.length > 0
-                    ? d.diagnoses.map((x) => [x.laterality, x.description].filter(Boolean).join(" ")).join(", ")
-                    : admissionTypeText(d.type, d.typeOther)}
+                  ) : d.diagnoses.length > 0 ? (
+                    <span className="flex flex-wrap gap-1.5">
+                      {d.diagnoses.map((x, i) => (
+                        <span key={i} className="clinical-diagnosis-chip-dark inline-flex items-center gap-1 text-caption font-normal px-2.5 py-0.5 rounded-full border">
+                          {x.laterality && <span className="clinical-laterality">{x.laterality}</span>}{x.description}
+                        </span>
+                      ))}
+                    </span>
+                  ) : admissionTypeText(d.type, d.typeOther)}
                 </p>
                 <p className="mt-1 text-caption text-white/70">
                   {admissionTypeText(d.type, d.typeOther)}

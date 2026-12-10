@@ -84,9 +84,13 @@ function Avatar({ r }: { r: IpdRow }) {
   );
 }
 
+/** The surgery is shown only for Pre-op admissions; other types show the diagnosis. */
+const shownSurgery = (r: IpdRow) => (r.type === "PRE_OP" ? r.surgery : null);
+
 /** Surgery as a chip, with the laterality in bold (same as the Counselling list). */
 function SurgeryText({ r }: { r: IpdRow }) {
-  if (!r.surgery && r.diagnoses.length > 0) {
+  const surgery = shownSurgery(r);
+  if (!surgery && r.diagnoses.length > 0) {
     // No surgery: the diagnosis, as the other modules show it
     return (
       <span className="flex min-w-0 flex-wrap gap-1">
@@ -99,7 +103,7 @@ function SurgeryText({ r }: { r: IpdRow }) {
       </span>
     );
   }
-  if (!r.surgery) {
+  if (!surgery) {
     return (
       <span className="block min-w-0">
         <span className="block text-label sm:text-sm text-[var(--color-ink-700)]">{admissionTypeText(r.type, r.typeOther)}</span>
@@ -111,7 +115,7 @@ function SurgeryText({ r }: { r: IpdRow }) {
     <span className="flex min-w-0 flex-col items-start gap-1">
       <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 px-2.5 py-0.5 rounded-full border border-[var(--color-primary-200)] bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-medium text-caption break-words">
         {r.laterality && <span className="clinical-laterality shrink-0">{r.laterality}</span>}
-        {r.surgery}
+        {surgery}
         {r.anaesthesia && <><span aria-hidden className="text-[var(--color-primary-300)]">·</span><span className="font-normal italic text-[var(--color-ink-500)]">{r.anaesthesia}</span></>}
       </span>
     </span>
@@ -171,7 +175,7 @@ function Table({ list, onOpen }: { list: IpdRow[]; onOpen: (r: IpdRow) => void }
       <ListCols />
       <thead>
         <tr className="border-b border-[var(--color-border)]">
-          {["Patient", list.every((r) => !r.surgery) ? "Diagnosis" : list.some((r) => !r.surgery) ? "Surgery / Diagnosis" : "Surgery", "Dates", "Completion"].map((h) => (
+          {["Patient", list.every((r) => !shownSurgery(r)) ? "Diagnosis" : list.some((r) => !shownSurgery(r)) ? "Surgery / Diagnosis" : "Surgery", "Dates", "Completion"].map((h) => (
             <th key={h} className="px-4 py-2.5 text-left text-micro sm:text-caption font-bold uppercase tracking-widest text-[var(--color-ink-400)]">{h}</th>
           ))}
         </tr>
@@ -195,7 +199,7 @@ function MobileCard({ r }: { r: IpdRow }) {
     <Link href={profileHref(r)} className="block rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3 hover:border-[var(--color-primary-300)] transition-colors">
       <PatientCell r={r} />
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-caption sm:text-xs">
-        <span className="text-[var(--color-ink-400)]">{r.surgery ? "Surgery" : "Diagnosis"}</span>
+        <span className="text-[var(--color-ink-400)]">{shownSurgery(r) ? "Surgery" : "Diagnosis"}</span>
         <SurgeryText r={r} />
         <span className="text-[var(--color-ink-400)]">Dates</span>
         <Dates r={r} />

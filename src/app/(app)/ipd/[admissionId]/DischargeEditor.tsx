@@ -3,7 +3,7 @@
 import { toDateDay } from "@/lib/ist";
 import { Fragment, useRef, useState } from "react";
 import { DISCHARGE_SECTIONS, DEFAULT_DISCHARGE_TABS, layoutOf, placedSections, type DischargeLayout } from "@/lib/ipd";
-import { ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2, FileText, ShieldCheck, X } from "lucide-react";
+import { Activity, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Clock, ClipboardList, Eye, FileText, FlaskConical, HeartPulse, Pill, Plus, RefreshCw, Scissors, ShieldCheck, Stethoscope, Trash2, X, type LucideIcon } from "lucide-react";
 import { fileHref } from "@/lib/file-href";
 import { ChipRow, SuggestField, removeLine } from "./customOptions";
 import { FIELD_OPTIONS as FO, type FieldOptions } from "@/lib/ipd-field-options";
@@ -13,10 +13,17 @@ import { CourseTimeline } from "./CourseTimeline";
 import { WeekdayHint } from "@/components/ui/WeekdayHint";
 import { MedicationEntry } from "@/components/emr/MedicationEntry";
 import { ROUTE_OPTIONS } from "@/app/(app)/emr/[udid]/PlanTab";
+import { EmrSummaryView, EMR_SUMMARY_SECTIONS, presetSections, type LatestVisit } from "./EmrSummaryView";
+import { fromLastNote, type EmrSummaryMode, type LastDoctorNote, type NoteSummaryMode } from "@/lib/ipd";
+import { NoteSummaryFixed } from "./NoteSummary";
+import { DischargePrintButton } from "./DischargePrintPreview";
+import type { DischargeHeader } from "./DischargeDocument";
 
 /* ── Styling ───────────────────────────────────────────────────────────── */
 
 const inputCls = "w-full rounded-lg border border-[var(--color-border)] bg-white px-2.5 py-1 text-[13px] text-[var(--color-ink-800)] placeholder:text-[var(--color-ink-300)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-300)] focus:border-[var(--color-primary-400)] disabled:border-transparent disabled:bg-transparent disabled:px-0 disabled:shadow-none disabled:resize-none disabled:appearance-none disabled:opacity-100 disabled:cursor-default disabled:[&::-webkit-calendar-picker-indicator]:hidden";
+const tileCls = "rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 px-3.5 py-2.5";
+const tileLbl = "mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-400)]";
 const linkBtn = "inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary-700)] hover:underline";
 const thCls = "px-3 py-1.5 text-left text-[11px] font-semibold text-[var(--color-ink-500)]";
 
@@ -24,15 +31,27 @@ export interface DischargeContext {
   patient: { name: string; age: number; sex: string; id: string };
   fileNo: string | null; ward: string | null; floor: string | null;
   admittedOn: string; typeText: string; surgical: boolean;
-  orders: { id: string; testName: string; laterality: string | null; resultRef: string | null; resultAt: string | null; createdAt: string }[];
+  orders: { id: string; testName: string; laterality: string | null; resultRef: string | null; resultAt: string | null; createdAt: string; notes?: string | null; priority?: string | null; doctorNotes?: string | null }[];
   doctorNotes: { text: string; at: string }[];
   drugs: { name: string; dose: string; eye: string; frequency: string; route?: string; instructions?: string }[];
   signed: { by: string; at: string } | null;
   /** The draft built from the file, used to fill a section when it is added. */
   draft: DischargeData;
+  /** The patient's latest EMR visit, for the EMR summary section. */
+  latestVisit: LatestVisit | null;
+  /** The last doctor's note before discharge: Condition at discharge, and where medicines, advice and follow-up come from. */
+  lastNote: LastDoctorNote | null;
+  /** The print's letterhead and patient band, for Print (preview). */
+  header: DischargeHeader;
 }
 
 const rows = (s: string, min = 2) => Math.max(min, Math.min(12, s.split("\n").length + 1));
+const fmtDayTime = (iso: string) => toDateDay(new Date(iso), "en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+const INV_PRIORITY: Record<string, string> = {
+  ROUTINE: "bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]",
+  URGENT: "bg-[var(--color-accent-100)] text-[var(--color-accent-600)]",
+  STAT: "bg-[var(--color-danger-100)] text-[var(--color-danger-600)]",
+};
 const fmtDay = (iso: string) => toDateDay(new Date(iso), "en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000);
 const plusDays = (n: number) => { const d = istToday(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -52,14 +71,34 @@ const cellLbl = "mb-1 block text-[11px] font-semibold text-[var(--color-ink-500)
 const span2 = "lg:col-span-2";
 
 /** A group of cells, with a quiet heading (and an optional action) above. */
-function Block({ title, action, children }: { n?: number; title: string; action?: React.ReactNode; children: React.ReactNode }) {
+const BLOCK_ICONS: Record<string, LucideIcon> = {
+  "Complaints and diagnosis": Stethoscope,
+  "Ophthal summary": Eye,
+  "Examination on admission": Eye,
+  "Investigations": FlaskConical,
+  "Procedure": Scissors,
+  "Course in hospital": Activity,
+  "Condition at discharge": HeartPulse,
+  "Medicines on discharge": Pill,
+  "Advice": ClipboardList,
+  "Follow-up": CalendarClock,
+  "Sign-off": ShieldCheck,
+};
+
+/** One section of the summary: a bordered box with a tinted title bar. `bare` drops the title bar. */
+function Block({ title, action, children, bare }: { n?: number; title: string; action?: React.ReactNode; children: React.ReactNode; bare?: boolean }) {
+  const Icon = BLOCK_ICONS[title] ?? FileText;
+  if (bare) return <section className="grid grid-cols-1 gap-x-5 gap-y-3 lg:grid-cols-2">{children}</section>;
   return (
-    <section>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-800)]">{title}</h3>
+    <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60 px-4 py-2">
+        <h3 className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--color-ink-800)]">
+          <span className="grid h-6 w-6 place-items-center rounded-lg bg-white text-[var(--color-primary-700)] ring-1 ring-[var(--color-border)]"><Icon size={13} /></span>
+          {title}
+        </h3>
         {action}
       </div>
-      <div className="grid grid-cols-1 gap-x-5 gap-y-3 lg:grid-cols-2">{children}</div>
+      <div className="grid grid-cols-1 gap-x-5 gap-y-3 p-4 lg:grid-cols-2">{children}</div>
     </section>
   );
 }
@@ -82,19 +121,15 @@ function Row({ label, children, wide, plain }: { label: string; children: React.
   );
 }
 
-function Field({ label, value, onChange, editable, type = "text", placeholder, wide }: {
-  label: string; value: string; onChange: (v: string) => void; editable: boolean; type?: string; placeholder?: string; wide?: boolean;
-}) {
-  if (!editable) return <Row plain label={label} wide={wide}><Plain v={value} /></Row>;
-  return (
-    <Row label={label} wide={wide}>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <input type={type} value={value} disabled={!editable} onChange={(e) => onChange(e.target.value)} placeholder={editable ? placeholder : "-"} className={`${inputCls} ${type === "date" ? "!w-36 flex-none" : "flex-1"}`} />
-        {type === "date" && <WeekdayHint value={value} />}
-      </div>
-    </Row>
-  );
-}
+/** The history text holds past and family history together ("Family history: ..." on its own line); shown as two rows. */
+const splitHistory = (h: string) => {
+  const lines = h.split("\n").map((l) => l.trim()).filter(Boolean);
+  const isFamily = (l: string) => /^family history\s*:/i.test(l);
+  return {
+    past: lines.filter((l) => !isFamily(l)).map((l) => l.replace(/^past history\s*:\s*/i, "")).join("\n"),
+    family: lines.filter(isFamily).map((l) => l.replace(/^family history\s*:\s*/i, "")).join("\n"),
+  };
+};
 
 /** Adds a pick as its own line (once). */
 const addLine = (value: string, pick: string) =>
@@ -281,9 +316,10 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
       case "procedure": return { procedure: d.procedure };
       case "course": return { course: courseFromFile({ admittedOn: ctx.admittedOn, doctor: s.consultant, typeText: ctx.typeText, procedure: d.procedure, orders: ctx.orders, doctorNotes: ctx.doctorNotes }) };
       case "condition": return { condition: d.condition };
-      case "meds": return { meds: medsFromDrugs(ctx.drugs) };
+      case "meds": return { meds: ctx.lastNote ? fromLastNote(ctx.lastNote.copy).meds ?? medsFromDrugs(ctx.drugs) : medsFromDrugs(ctx.drugs) };
       case "advice": return { advice: d.advice, warning: d.warning };
       case "followup": return { followUpDate: d.followUpDate, followUpNote: d.followUpNote };
+      case "emrSummary": return { emrSummary: { mode: "long", sections: presetSections("long") } };
       default: return {};
     }
   };
@@ -317,38 +353,107 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
     setStep(layout.tabs.length); setNewTabName(""); setAddTab(false);
   };
 
+  // Investigations in the summary, each with its order, grouped by the day it was ordered
+  const invGroups = (() => {
+    const map = new Map<string, { r: NonNullable<DischargeData["invList"]>[number]; o: DischargeContext["orders"][number] | undefined }[]>();
+    for (const r of s.invList ?? []) {
+      const o = ctx.orders.find((x) => x.id === r.id);
+      const k = o ? fmtDay(o.createdAt) : r.ordered ? fmtDay(r.ordered) : "Date not recorded";
+      map.set(k, [...(map.get(k) ?? []), { r, o }]);
+    }
+    return [...map.entries()];
+  })();
+
+  // The last doctor's note: how Condition at discharge shows it, and what it gives medicines, advice and follow-up
+  const noteMode: NoteSummaryMode = s.conditionSummary ?? "summary";
+  const lastFill = ctx.lastNote ? fromLastNote(ctx.lastNote.copy) : null;
+
+  // EMR summary: Long until the doctor picks; Custom starts from the ticks of the summary it was on
+  const emr = s.emrSummary ?? { mode: "long" as EmrSummaryMode, sections: presetSections("long") };
+  const setEmrMode = (mode: EmrSummaryMode) =>
+    set("emrSummary", { mode, sections: mode === "custom" ? (emr.mode === "custom" ? emr.sections : presetSections(emr.mode)) : presetSections(mode) });
+  const toggleEmrSection = (id: string) =>
+    set("emrSummary", { mode: "custom", sections: emr.sections.includes(id) ? emr.sections.filter((x) => x !== id) : [...emr.sections, id] });
+
   const sections: Record<string, React.ReactNode> = {
-    discharge: (
-<Block title="Discharge">
-              <div className={`${span2} grid grid-cols-1 items-end gap-x-5 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)] xl:grid-cols-[auto_minmax(0,1fr)_auto]`}>
-                <Row plain label="Date and time of discharge">
-                  <p className="py-1 text-[13px] font-medium text-[var(--color-ink-800)]">{stamp(s.dischargeDate)}</p>
-                </Row>
-                <Field label="Consultant" value={s.consultant} onChange={(v) => set("consultant", v)} editable={false} />
-                <Row label="Type of discharge">
-                  <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] p-0.5">
-                    {DISCHARGE_TYPES.map((t) => (
-                      <button key={t.value} type="button" disabled={!editable} onClick={() => set("dischargeType", t.value)}
-                        className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-default ${s.dischargeType === t.value ? "bg-[var(--color-primary-600)] text-white" : "text-[var(--color-ink-600)] enabled:hover:bg-[var(--color-surface-sunken)]"}`}>
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                </Row>
+    emrSummary: (
+<Block title="Ophthal summary"
+              action={
+                <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] bg-white p-0.5">
+                  {(["short", "long", "custom"] as const).map((m) => (
+                    <button key={m} type="button" disabled={!editable} onClick={() => setEmrMode(m)}
+                      className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-default ${emr.mode === m ? "bg-[var(--color-primary-600)] text-white" : "text-[var(--color-ink-600)] enabled:hover:bg-[var(--color-surface-sunken)]"}`}>
+                      {m === "short" ? "Short" : m === "long" ? "Long" : "Custom"}
+                    </button>
+                  ))}
+                </div>
+              }>
+              <div className={span2}>
+                {!ctx.latestVisit ? <p className="text-sm text-[var(--color-ink-400)]">No EMR visit found for this patient.</p> : (
+                  <>
+                    <p className="mb-3 text-[11.5px] font-semibold text-[var(--color-ink-500)]">Latest EMR visit · {fmtDay(ctx.latestVisit.date)}</p>
+                    {emr.mode === "custom" && editable && (
+                      <div className="mb-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 p-3">
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Sections to include</p>
+                          <button type="button" onClick={() => set("emrSummary", { mode: "custom", sections: presetSections("short") })} className={linkBtn}>Start from Short</button>
+                          <button type="button" onClick={() => set("emrSummary", { mode: "custom", sections: presetSections("long") })} className={linkBtn}>Start from Long</button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {EMR_SUMMARY_SECTIONS.map((x) => {
+                            const on = emr.sections.includes(x.id);
+                            return (
+                              <button key={x.id} type="button" onClick={() => toggleEmrSection(x.id)}
+                                className={`rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition ${on ? "border-[var(--color-primary-500)] bg-[var(--color-primary-50)] text-[var(--color-primary-800)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-500)] hover:border-[var(--color-primary-300)]"}`}>
+                                {on ? "✓ " : ""}{x.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <EmrSummaryView visit={ctx.latestVisit} mode={emr.mode} sections={emr.sections} />
+                  </>
+                )}
               </div>
-              {s.dischargeType === "REFERRED" && <PickField storeKey={FO.dcReferredTo.storeKey} options={[...FO.dcReferredTo.builtIns]} label="Referred to" value={s.referredTo} onChange={(v) => set("referredTo", v)} editable={editable} placeholder="Hospital / doctor" wide />}
+            </Block>
+    ),
+    discharge: (
+<Block title="Discharge" bare>
+              {/* Type of discharge on the first line, then the date and the consultant */}
+              <div className={`${span2} ${tileCls}`}>
+                <p className={tileLbl}>Type of discharge</p>
+                <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] bg-white p-0.5">
+                  {DISCHARGE_TYPES.map((t) => (
+                    <button key={t.value} type="button" disabled={!editable} onClick={() => set("dischargeType", t.value)}
+                      className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-default ${s.dischargeType === t.value ? "bg-[var(--color-primary-600)] text-white" : "text-[var(--color-ink-600)] enabled:hover:bg-[var(--color-surface-sunken)]"}`}>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                {s.dischargeType === "REFERRED" && <div className="mt-3"><PickField storeKey={FO.dcReferredTo.storeKey} options={[...FO.dcReferredTo.builtIns]} label="Referred to" value={s.referredTo} onChange={(v) => set("referredTo", v)} editable={editable} placeholder="Hospital / doctor" wide /></div>}
+              </div>
+              <div className={tileCls}>
+                <p className={tileLbl}>Date and time of discharge</p>
+                <p className="text-[13px] font-semibold text-[var(--color-ink-800)]">{stamp(s.dischargeDate)}</p>
+              </div>
+              <div className={tileCls}>
+                <p className={tileLbl}>Consultant</p>
+                <p className="text-[13px] font-semibold text-[var(--color-ink-800)]">{s.consultant || "-"}</p>
+              </div>
             </Block>
     ),
     diagnosis: (
-<Block title="Diagnosis and complaints">
-              <Row plain={!editable} label="Diagnosis">
-                <LineList value={s.diagnosis} onChange={(v) => set("diagnosis", v)} editable={false} numbered placeholder="e.g. LE Senile immature cataract" addLabel="Add diagnosis" />
-              </Row>
+<Block title="Complaints and diagnosis">
               <Row plain={!editable} label="Presenting complaints">
                 <LineList value={s.complaints} onChange={(v) => set("complaints", v)} editable={false} placeholder="e.g. Blurred vision LE × 6 months" addLabel="Add complaint" />
               </Row>
-              <Area label="Past history" value={s.history} onChange={(v) => set("history", v)} editable={false} placeholder="Medical / surgical / family history" opts={FO.dcHistory} wide={false} />
+              <Row plain={!editable} label="Diagnosis">
+                <LineList value={s.diagnosis} onChange={(v) => set("diagnosis", v)} editable={false} numbered placeholder="e.g. LE Senile immature cataract" addLabel="Add diagnosis" />
+              </Row>
               <PickField label="Allergies" storeKey="dc_allergies" options={["No known drug allergies"]} value={s.allergies} onChange={(v) => set("allergies", v)} editable={false} placeholder="Drug / other allergies" />
+              <Area label="Past history" value={splitHistory(s.history).past} onChange={() => {}} editable={false} wide={false} />
+              <Area label="Family history" value={splitHistory(s.history).family} onChange={() => {}} editable={false} wide={false} />
             </Block>
     ),
     exam: (
@@ -370,46 +475,49 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
               )}>
               <div className={span2}>
                 {(s.invList ?? []).length === 0 ? (
-                  <p className="text-sm text-[var(--color-ink-400)]">No investigations listed.</p>
+                  <p className="text-sm text-[var(--color-ink-400)]">No investigations listed.{editable && ctx.orders.length > 0 ? " Use Refresh from orders to list them." : ""}</p>
                 ) : (
-                  <div className="overflow-hidden rounded-lg border border-[var(--color-border)]">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60">
-                          {["Investigation", "Eye", "Done on", "Report"].map((h) => <th key={h} className={`${thCls} uppercase tracking-wider`}>{h}</th>)}
-                          {editable && <th className="w-9" />}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(s.invList ?? []).map((r) => {
-                          const order = ctx.orders.find((o) => o.id === r.id);
-                          return (
-                            <tr key={r.id} className="border-b border-[var(--color-border)] last:border-0">
-                              <td className="px-3 py-1.5 text-[13px] font-semibold text-[var(--color-ink-800)]">{r.test}</td>
-                              <td className="px-3 py-1.5">{r.eye ? <span className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-600)]">{r.eye}</span> : <span className="text-[var(--color-ink-300)]">-</span>}</td>
-                              <td className="whitespace-nowrap px-3 py-1.5 text-xs text-[var(--color-ink-600)]">{r.ordered ? fmtDay(r.ordered) : "-"}</td>
-                              <td className="whitespace-nowrap px-3 py-1.5">
-                                {r.received ? (
-                                  <span className="inline-flex items-center gap-2">
-                                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Received {fmtDay(r.received)}</span>
-                                    {order?.resultRef && (
-                                      <a href={fileHref(order.resultRef)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary-700)] hover:underline"><FileText size={12} /> View</a>
+                  // Same layout as the patient file's Investigations: grouped by order date, eye first, ordered and uploaded times
+                  <div className="flex flex-col gap-4">
+                    {invGroups.map(([dateLabel, list]) => (
+                      <div key={dateLabel}>
+                        <div className="mb-2 flex items-center gap-3">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary-50)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary-700)] ring-1 ring-[var(--color-primary-100)]"><CalendarDays size={11} />{dateLabel}</span>
+                          <div className="h-px flex-1 bg-gradient-to-r from-[var(--color-primary-100)] to-transparent" />
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          {list.map(({ r, o }) => {
+                            const inViewOf = o?.notes ? o.notes.replace(/^[•·]\s*/gm, "").split(/\r?\n/).filter(Boolean).join(", ") : "";
+                            const pr = o?.priority ?? "ROUTINE";
+                            return (
+                              <div key={r.id} className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-xs font-bold text-[var(--color-primary-700)]">{r.eye || ""}</span>
+                                  <div className="min-w-[8rem] max-w-[16rem] flex-none">
+                                    <p className="text-sm font-semibold leading-snug text-[var(--color-ink-900)]">{r.test}</p>
+                                  </div>
+                                  {inViewOf && <p className="min-w-[8rem] flex-1 text-sm italic leading-snug text-[var(--color-ink-600)]"><span className="text-[var(--color-ink-400)]">In view of: </span>{inViewOf}</p>}
+                                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${INV_PRIORITY[pr] ?? INV_PRIORITY.ROUTINE}`}>{pr}</span>
+                                  <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--color-ink-500)]"><Clock size={10} />Ordered {o ? fmtDayTime(o.createdAt) : r.ordered ? fmtDay(r.ordered) : "-"}</span>
+                                    {r.received || o?.resultAt ? (
+                                      <span className="inline-flex items-center gap-2">
+                                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700"><Clock size={10} />Uploaded {o?.resultAt ? fmtDayTime(o.resultAt) : fmtDay(r.received)}</span>
+                                        {o?.resultRef && <a href={fileHref(o.resultRef)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary-700)] hover:underline"><FileText size={12} /> View</a>}
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Report pending</span>
                                     )}
-                                  </span>
-                                ) : (
-                                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Pending</span>
-                                )}
-                              </td>
-                              {editable && (
-                                <td className="px-1 text-center">
-                                  <button type="button" title="Leave out of the summary" onClick={() => set("invList", (s.invList ?? []).filter((x) => x.id !== r.id))} className="rounded-lg p-1.5 text-[var(--color-ink-300)] hover:bg-red-50 hover:text-red-600" aria-label="Remove"><X size={14} /></button>
-                                </td>
-                              )}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                    {editable && <button type="button" title="Leave out of the summary" onClick={() => set("invList", (s.invList ?? []).filter((x) => x.id !== r.id))} className="rounded-lg p-1 text-[var(--color-ink-300)] hover:bg-red-50 hover:text-red-600" aria-label="Remove"><X size={14} /></button>}
+                                  </div>
+                                </div>
+                                {o?.doctorNotes && <p className="mt-2 rounded-xl bg-[var(--color-surface-sunken)]/70 px-2.5 py-1.5 text-sm text-[var(--color-ink-700)]"><span className="text-[var(--color-ink-400)]">Doctor&apos;s notes: </span>{o.doctorNotes}</p>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -418,17 +526,15 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
     ),
     procedure: (
 <Block title="Procedure">
-                {/* Same format as the patient file banner, as a minimal card */}
+                {/* One line: eye, surgery (+ implant), anaesthesia, surgeon, date */}
                 <div className={`${span2} rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 px-4 py-3`}>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--color-ink-400)]">Surgery</p>
-                  <p className="mt-0.5 text-sm font-bold text-[var(--color-ink-900)]">
-                    <SurgeryInline eye={s.procedure.eye} surgery={s.procedure.name} implant={s.procedure.implant} anaesthesia={s.procedure.anaesthesia} />
+                  <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-[var(--color-ink-800)]">
+                    <span className="font-bold text-[var(--color-ink-900)]"><SurgeryInline eye={s.procedure.eye} surgery={s.procedure.name} implant={s.procedure.implant} /></span>
+                    {s.procedure.anaesthesia && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="italic">{s.procedure.anaesthesia}</span></>}
+                    {s.procedure.surgeon && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{s.procedure.surgeon}</span></>}
+                    {s.procedure.date && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{fmtDay(`${s.procedure.date}T00:00:00+05:30`)}</span></>}
                   </p>
-                  <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--color-ink-500)]">
-                    {s.procedure.date && <span className="font-semibold">DOS <b className="text-[var(--color-ink-800)]">{fmtDay(`${s.procedure.date}T00:00:00+05:30`)}</b></span>}
-                    {s.procedure.surgeon && <span className="font-semibold">Surgeon <b className="text-[var(--color-ink-800)]">{s.procedure.surgeon}</b></span>}
-                    {s.procedure.events && <span className="font-semibold">Events <b className="text-[var(--color-ink-800)]">{s.procedure.events}</b></span>}
-                  </div>
+                  {s.procedure.events && <p className="mt-1.5 text-xs font-semibold text-[var(--color-ink-500)]">Events <b className="text-[var(--color-ink-800)]">{s.procedure.events}</b></p>}
                 </div>
               </Block>
     ),
@@ -446,19 +552,42 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
     condition: (
 <Block title="Condition at discharge">
               <PickField label="General condition" storeKey="dc_condition" options={CONDITION_PICKS} value={s.condition.general} onChange={(v) => setIn("condition", "general", v)} editable={editable} />
+              <div className={`${span2} rounded-xl border border-[var(--color-border)] bg-white`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/50 px-3 py-2">
+                  <p className="text-[11.5px] font-semibold text-[var(--color-ink-600)]">
+                    {ctx.lastNote ? <>Last doctor&apos;s note · {fmtDayTime(ctx.lastNote.at)}{ctx.lastNote.by ? ` · ${ctx.lastNote.by}` : ""}</> : "Last doctor's note"}
+                  </p>
+                  {ctx.lastNote && (
+                    <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] bg-white p-0.5">
+                      {(["short", "long", "summary"] as const).map((m) => (
+                        <button key={m} type="button" disabled={!editable} onClick={() => set("conditionSummary", m)}
+                          className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-default ${noteMode === m ? "bg-[var(--color-primary-600)] text-white" : "text-[var(--color-ink-600)] enabled:hover:bg-[var(--color-surface-sunken)]"}`}>
+                          {m === "short" ? "Short" : m === "long" ? "Long" : "Summary"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="px-3 py-3">
+                  {ctx.lastNote ? <NoteSummaryFixed copy={ctx.lastNote.copy} mode={noteMode} /> : <p className="text-sm text-[var(--color-ink-400)]">No signed doctor&apos;s note yet.</p>}
+                </div>
+              </div>
             </Block>
     ),
     meds: (
 <Block title="Medicines on discharge"
-              action={editable && ctx.drugs.some((d) => d.name?.trim()) && (
-                <button type="button" onClick={() => set("meds", medsFromDrugs(ctx.drugs))} className={linkBtn}><RefreshCw size={12} /> Import from treatment chart</button>
+              action={editable && (
+                <span className="flex flex-wrap items-center gap-3">
+                  {lastFill?.meds && <button type="button" onClick={() => set("meds", lastFill.meds!)} className={linkBtn}><RefreshCw size={12} /> Fill from last doctor&apos;s note</button>}
+                  {ctx.drugs.some((d) => d.name?.trim()) && <button type="button" onClick={() => set("meds", medsFromDrugs(ctx.drugs))} className={linkBtn}><RefreshCw size={12} /> Import from treatment chart</button>}
+                </span>
               )}>
               <div className={`${span2} overflow-x-auto rounded-lg border border-[var(--color-border)]`}>
                 <table className="w-full min-w-[600px] text-sm">
                   {s.meds.length > 0 && <thead>
                     <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60">
                       <th className={`${thCls} w-8`}>#</th>
-                      {["Route", "Eye", "Medicine", "Dose", "How often", "For"].map((h) => <th key={h} className={thCls}>{h}</th>)}
+                      {["Eye", "Route", "Medicine", "Dose", "How often", "For"].map((h) => <th key={h} className={thCls}>{h}</th>)}
                       {editable && <th className="w-9" />}
                     </tr>
                   </thead>}
@@ -468,7 +597,7 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
                       <Fragment key={i}>
                       <tr className={m.instructions || editable ? "" : "border-b border-[var(--color-border)] last:border-0"}>
                         <td className="px-3 py-1 text-xs tabular-nums text-[var(--color-ink-400)]">{i + 1}</td>
-                        {(["route", "eye", "name", "dose", "frequency", "duration"] as const).map((f) => (
+                        {(["eye", "route", "name", "dose", "frequency", "duration"] as const).map((f) => (
                           <td key={f} className={`px-1.5 py-1 ${f === "name" ? "w-[30%]" : f === "eye" ? "w-16" : f === "route" ? "w-28" : ""}`}>
                             {f === "route" ? (
                               <select value={m.route ?? ""} disabled={!editable} onChange={(e) => setMed(i, "route", e.target.value)} className={inputCls}>
@@ -516,7 +645,10 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
             </Block>
     ),
     advice: (
-<Block title="Advice">
+<Block title="Advice"
+              action={editable && lastFill?.advice && (
+                <button type="button" onClick={() => set("advice", lastFill.advice!)} className={linkBtn}><RefreshCw size={12} /> Fill from last doctor&apos;s note</button>
+              )}>
               <Row label="Care, activity & diet">
                 <LineList value={s.advice} onChange={(v) => set("advice", v)} editable={editable} placeholder="Advice point" addLabel="Add advice" />
               </Row>
@@ -526,7 +658,10 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
             </Block>
     ),
     followup: (
-<Block title="Follow-up">
+<Block title="Follow-up"
+              action={editable && (lastFill?.followUpDate || lastFill?.followUpNote) && (
+                <button type="button" onClick={() => onChange({ ...s, ...(lastFill.followUpDate ? { followUpDate: lastFill.followUpDate } : {}), ...(lastFill.followUpNote ? { followUpNote: lastFill.followUpNote } : {}) })} className={linkBtn}><RefreshCw size={12} /> Fill from last doctor&apos;s note</button>
+              )}>
               <Row label="Review on">
                 <div className="flex flex-wrap items-center gap-2">
                   <input type="date" value={s.followUpDate} disabled={!editable} onChange={(e) => set("followUpDate", e.target.value)} className={`${inputCls} !w-36 flex-none`} />
@@ -581,6 +716,11 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
             <Plus size={13} />
           </button>
         )}
+        {/* Print: a preview of the A4 summary as it stands now, with the option to print it */}
+        <div className="mb-1 ml-auto shrink-0 pl-2">
+          <DischargePrintButton s={s} h={ctx.header}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1 text-xs font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-surface-sunken)]" />
+        </div>
       </div>
 
       {editable && addTab && (
@@ -610,7 +750,7 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
         </div>
       )}
 
-      <div className="space-y-5 p-4 sm:p-5">
+      <div className="space-y-4 p-4 sm:p-5">
         {(curTab?.sections ?? []).map((id) => {
           const custom = layout.custom.find((c) => "c:" + c.id === id);
           if (id === "procedure" && !showProcedure) return null;
@@ -629,7 +769,7 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
             <div key={id} className="group/sec relative">
               {editable && (
                 <button type="button" onClick={() => setAsk({ kind: "section", id })} aria-label={`Remove ${title}`} title="Remove this section"
-                  className="absolute -right-1 -top-1 z-10 rounded-lg p-1 text-[var(--color-ink-300)] opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover/sec:opacity-100"><Trash2 size={14} /></button>
+                  className="absolute -right-2 -top-2 z-10 rounded-lg bg-white p-1 text-[var(--color-ink-300)] opacity-0 shadow-sm ring-1 ring-[var(--color-border)] transition hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover/sec:opacity-100"><Trash2 size={14} /></button>
               )}
               {ask?.kind === "section" && ask.id === id && (
                 <div className="mb-2 flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">

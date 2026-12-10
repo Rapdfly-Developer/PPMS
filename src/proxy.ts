@@ -65,8 +65,11 @@ export default auth((req) => {
   // ppmsai.com/www serve the separate "ppms-website" project for a few paths
   // (see src/lib/marketing-site.ts). Clinic subdomains are left alone. Vercel
   // preview hosts are included so the routing can be checked before release.
-  const isMainHost = !subdomain || subdomain === "www" || subdomain === "ppmsai" || host.endsWith(".vercel.app");
-  if (isMainHost && (req.method === "GET" || req.method === "HEAD")) {
+  // Local development (localhost or a LAN IP such as 192.168.x.x:3000) keeps the app's own landing page,
+  // so its Sign in stays on the local app instead of going to ppmsai.com.
+  const isLocalDev = isLocalhost || /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(host) || host.startsWith("[");
+  const isMainHost = !isLocalDev && (!subdomain || subdomain === "www" || subdomain === "ppmsai" || host.endsWith(".vercel.app"));
+  if (isMainHost &&(req.method === "GET" || req.method === "HEAD")) {
     const sitePath = marketingSitePath(pathname, {
       isLoggedIn,
       isAndroidApp: isAndroidWebView(req.headers.get("user-agent")),

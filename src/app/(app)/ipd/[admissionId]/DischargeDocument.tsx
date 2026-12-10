@@ -5,8 +5,10 @@
 import type { ReactNode } from "react";
 import { SurgeryInline } from "@/components/ui/SurgeryInline";
 import { toDateDay } from "@/lib/ist";
-import { applyLayout, placedSections, admissionTypeText, dischargeTypeLabel, durationEnd, wardTypeText, type DischargeData } from "@/lib/ipd";
+import { NoteSummaryFixed } from "./NoteSummary";
+import { applyLayout, placedSections, type LastDoctorNote, admissionTypeText, dischargeTypeLabel, durationEnd, wardTypeText, type DischargeData } from "@/lib/ipd";
 import { IpdPrintHeader } from "@/app/ipd-print/IpdPrintHeader";
+import { EmrSummaryView, presetSections, type LatestVisit } from "./EmrSummaryView";
 
 export interface DischargeHeader {
   hospital: string; address: string | null; contact: string | null; logoUrl: string | null; email?: string | null;
@@ -16,6 +18,12 @@ export interface DischargeHeader {
   type: string; typeOther: string | null;
   admittedOn: string;
   signed: { by: string; at: string } | null;
+  /** The latest EMR visit, for the EMR summary section. */
+  latestVisit?: LatestVisit | null;
+  /** That visit's EMR data, when loaded on the server (the print page). */
+  latestVisitData?: unknown;
+  /** The last doctor's note before discharge, for Condition at discharge. */
+  lastNote?: LastDoctorNote | null;
 }
 
 const ACCENT = "#0f5f5c";
@@ -31,13 +39,26 @@ const lines = (v: string) => v.split("\n").map((l) => l.replace(/^[•\-*]\s*/, 
 const has = (...v: string[]) => v.some((x) => x && x.trim());
 const dr = (n: string) => `Dr. ${n.replace(/^Dr\.?\s*/i, "")}`;
 
+/** The app's summary views, printed in the document's plain style: no cards, tints, chips or icons. */
+const PLAIN_CSS = `
+.dc-plain, .dc-plain * { background: transparent !important; box-shadow: none !important; border-radius: 0 !important; color: ${TEXT} !important; }
+.dc-plain * { border-color: ${RULE} !important; border-left-width: 0 !important; border-right-width: 0 !important; border-top-width: 0 !important; }
+.dc-plain table, .dc-plain th, .dc-plain td { border-width: 0 0 1px 0 !important; }
+.dc-plain svg, .dc-plain .animate-spin { display: none !important; }
+.dc-plain [class*="rounded-full"] { border-width: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
+.dc-plain [class*="p-3"], .dc-plain [class*="px-3"], .dc-plain [class*="ml-5"] { padding-left: 0 !important; padding-right: 0 !important; margin-left: 0 !important; }
+.dc-plain { font-size: 12px; line-height: 1.55; }
+.dc-plain [class*="text-caption"], .dc-plain [class*="text-label"], .dc-plain [class*="text-sm"] { font-size: 12px !important; }
+.dc-plain [class*="uppercase"] { font-size: 9.5px !important; letter-spacing: 0.1em; font-weight: 700; }
+`;
+
 /** Section: full-width ruled heading, content below. */
 function Row({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="mt-2.5 break-inside-avoid">
-      <h3 className={`pb-[2px] text-[10px] font-bold uppercase tracking-[0.12em] border-b-[1.5px] ${exact}`}
+    <section className="mt-[18px] break-inside-avoid">
+      <h3 className={`pb-[3px] text-[10.5px] font-bold uppercase tracking-[0.12em] border-b-[1.5px] ${exact}`}
         style={{ color: ACCENT, borderColor: ACCENT }}>{title}</h3>
-      <div className="pt-1.5 text-[11.5px] leading-[1.45] min-w-0">{children}</div>
+      <div className="pt-2 text-[12px] leading-[1.55] min-w-0">{children}</div>
     </section>
   );
 }
@@ -47,13 +68,13 @@ function Label({ children }: { children: React.ReactNode }) {
 }
 
 function Lines({ v }: { v: string }) {
-  return <>{lines(v).map((l, i) => <p key={i}>{l}</p>)}</>;
+  return <div className="space-y-0.5">{lines(v).map((l, i) => <p key={i}>{l}</p>)}</div>;
 }
 
 /** "19 Nov 2026, Thu: text" lines as a dated list (date on the left, entry beside it). */
 function Course({ v }: { v: string }) {
   return (
-    <div className="space-y-[3px]">
+    <div className="space-y-1">
       {lines(v).map((l, i) => {
         const m = l.match(/^([A-Za-z]{3},? \d{1,2} [A-Za-z]{3} \d{4}):\s*(.*)$/);
         return m ? (
@@ -66,21 +87,21 @@ function Course({ v }: { v: string }) {
 
 function Bullets({ v }: { v: string }) {
   return (
-    <ul className="space-y-0.5">
+    <ul className="space-y-1">
       {lines(v).map((l, i) => (
-        <li key={i} className="flex gap-2"><span className={`mt-[6px] h-1 w-1 shrink-0 rounded-full ${exact}`} style={{ background: TEXT }} /><span>{l}</span></li>
+        <li key={i} className="flex gap-2"><span className={`mt-[7px] h-1 w-1 shrink-0 rounded-full ${exact}`} style={{ background: TEXT }} /><span>{l}</span></li>
       ))}
     </ul>
   );
 }
 
-const thCls = `border-y px-2 py-[3px] text-left text-[9.5px] font-bold uppercase tracking-wider ${exact}`;
-const tdCls = "border-b px-2 py-[3px] align-top";
+const thCls = `border-y px-2.5 py-[5px] text-left text-[9.5px] font-bold uppercase tracking-wider ${exact}`;
+const tdCls = "border-b px-2.5 py-[5px] align-top";
 
 /** Ruled table with a shaded header row. */
 function Grid({ head, rows, widths }: { head: string[]; rows: React.ReactNode[][]; widths: string[] }) {
   return (
-    <table className="w-full border-collapse text-[11.5px]">
+    <table className="w-full border-collapse text-[12px]">
       <colgroup>{widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
       <thead>
         <tr>{head.map((x, i) => <th key={i} className={thCls} style={{ borderColor: RULE, background: SHADE }}>{x}</th>)}</tr>
@@ -114,13 +135,12 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
   );
   const badge = h.signed ? tag("SIGNED · OTP VERIFIED", ACCENT) : null;
 
-  const glance: [string, ReactNode][] = [
+  const glance = ([
     surgical
       ? ["Procedure", <span key="p"><SurgeryInline eye={s.procedure.eye} surgery={s.procedure.name} implant={s.procedure.implant} anaesthesia={s.procedure.anaesthesia} />{s.procedure.date ? `, ${day(s.procedure.date)}` : ""}</span>]
-      : ["Admission", admissionTypeText(h.type, h.typeOther)],
-    ["Condition at discharge", s.condition.general],
+      : null,
     ["Discharge", `${dischargeTypeLabel(s.dischargeType)}${s.dischargeType === "REFERRED" && s.referredTo ? ` to ${s.referredTo}` : ""}`],
-  ];
+  ] as ([string, ReactNode] | null)[]).filter((x): x is [string, ReactNode] => !!x);
 
   const footer = (
     <div className="mt-3 flex items-center justify-between gap-4 border-t pt-1.5 text-[9.5px] font-medium" style={{ borderColor: RULE }}>
@@ -132,6 +152,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
 
   return (
     <div className="mx-auto min-h-[297mm] w-[210mm] max-w-full bg-white px-[14mm] pt-0 pb-[10mm] print:min-h-0 print:w-auto print:py-0" style={{ fontFamily: "'Segoe UI', Arial, Helvetica, sans-serif", color: TEXT }}>
+      <style>{PLAIN_CSS}</style>
       <table className="w-full border-collapse">
 
         <tfoot><tr><td className="p-0">{footer}</td></tr></tfoot>
@@ -151,7 +172,6 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
               ["Phone", h.patient.mobile ?? ""],
               ["Hospital No. / IP No.", [h.patient.id, h.fileNo].filter(Boolean).join(" / ")],
               ["Admitted", day(h.admittedOn)],
-              ["Discharged", dayTime(s.dischargeDate)],
               ["Ward / Floor", [h.ward && `Ward ${h.ward}`, wardTypeText(h.wardType), h.floor && `Floor ${h.floor}`].filter(Boolean).join(", ")],
               ["Admission", admissionTypeText(h.type, h.typeOther)],
             ]}
@@ -159,13 +179,13 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
 
           {/* At a glance */}
           <div className={`border-l-[3px] break-inside-avoid ${exact}`} style={{ borderColor: ACCENT, background: TINT }}>
-            <div className="px-3 pt-1.5 pb-1">
+            <div className="px-3.5 pt-2.5 pb-1.5">
               <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ACCENT }}>Diagnosis</p>
               {diagnoses.length
                 ? diagnoses.map((d, i) => <p key={i} className="text-[12.5px] font-bold leading-snug">{d}</p>)
                 : <p className="text-[12px]">-</p>}
             </div>
-            <div className="mt-1 grid grid-cols-3 gap-4 px-3 pb-1.5 text-[11px]">
+            <div className="mt-1 grid grid-cols-2 gap-6 px-3.5 pb-2.5 text-[11.5px]">
               {glance.map(([k, v]) => (
                 <div key={k} className="min-w-0">
                   <p className="text-[9px] font-bold uppercase tracking-wider">{k}</p>
@@ -199,9 +219,9 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
           {((s.invList?.length ?? 0) > 0 || has(s.investigations)) && (
             <Row title="Investigations">
               {s.invList && s.invList.length > 0 && (
-                <Grid head={["Investigation", "Eye", "Done on", "Report"]} widths={["46%", "10%", "20%", "24%"]}
+                <Grid head={["Eye", "Investigation", "Done on", "Report"]} widths={["10%", "46%", "20%", "24%"]}
                   rows={s.invList.map((r) => [
-                    <span key="t" className="font-semibold">{r.test}</span>, r.eye || "-", day(r.ordered) || "-",
+                    r.eye || "-", <span key="t" className="font-semibold">{r.test}</span>, day(r.ordered) || "-",
                     r.received ? `Received ${day(r.received)}` : <span key="p" className="font-bold">Pending</span>,
                   ])} />
               )}
@@ -210,6 +230,14 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
                 : <Bullets v={s.investigations} />)}
             </Row>
           )}
+          {h.latestVisit && (!placed || placed.has("emrSummary")) && (() => {
+            const emr = saved.emrSummary ?? { mode: "long" as const, sections: presetSections("long") };
+            return (
+              <Row title={`Ophthal summary (${emr.mode === "short" ? "short" : emr.mode === "long" ? "long" : "custom"}), ${day(h.latestVisit.date)}`}>
+                <div className="dc-plain"><EmrSummaryView visit={h.latestVisit} mode={emr.mode} sections={emr.sections} data={h.latestVisitData} /></div>
+              </Row>
+            );
+          })()}
           {surgical && (
             <Row title="Procedure">
               <Grid head={["Procedure", "Date", "Anaesthesia", "Implant", "Surgeon"]} widths={["30%", "14%", "18%", "20%", "18%"]}
@@ -221,12 +249,23 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
             </Row>
           )}
           {has(s.course) && <Row title="Course in hospital"><Course v={s.course} /></Row>}
+          {(h.lastNote || has(s.condition.general)) && (!placed || placed.has("condition")) && (
+            <Row title="Condition at discharge">
+              {has(s.condition.general) && <p className="mb-1.5"><Label>General condition: </Label>{s.condition.general}</p>}
+              {h.lastNote && (
+                <>
+                  <p className="mb-1 text-[10.5px] font-semibold">Last doctor&apos;s note, {dayTime(h.lastNote.at)}{h.lastNote.by ? `, ${h.lastNote.by}` : ""}</p>
+                  <div className="dc-plain"><NoteSummaryFixed copy={h.lastNote.copy} mode={saved.conditionSummary ?? "summary"} /></div>
+                </>
+              )}
+            </Row>
+          )}
 
           {(!placed || placed.has("meds")) && <Row title="Medicines on discharge">
             {s.meds.length === 0 ? <p>No medicines prescribed.</p> : (
-              <Grid head={["#", "Route", "Eye", "Medicine", "Dose", "How often", "For"]} widths={["4%", "10%", "7%", "31%", "12%", "19%", "17%"]}
+              <Grid head={["#", "Eye", "Route", "Medicine", "Dose", "How often", "For"]} widths={["4%", "7%", "10%", "31%", "12%", "19%", "17%"]}
                 rows={s.meds.map((m, i) => [
-                  i + 1, m.route ?? "", <span key="e" className="font-semibold">{m.eye}</span>,
+                  i + 1, <span key="e" className="font-semibold">{m.eye}</span>, m.route ?? "",
                   <span key="n"><span className="font-semibold">{m.name}</span>{m.instructions && <span className="block text-[10px] font-medium italic">{m.instructions}</span>}</span>,
                   m.dose, m.frequency,
                   <span key="d">{m.duration}{durationEnd(m.duration, s.dischargeDate) && <span className="block text-[10px] font-medium">{durationEnd(m.duration, s.dischargeDate)}</span>}</span>,

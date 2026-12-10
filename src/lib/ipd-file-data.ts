@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { istTodayStr } from "@/lib/ist";
 import { visitRecordScope } from "@/lib/patient-access";
 import type { SessionUser } from "@/lib/rbac";
-import { admissionTypeText, buildDischargeDraft, otTemplateSteps } from "@/lib/ipd";
+import { admissionTypeText, buildDischargeDraft, fromLastNote, otTemplateSteps } from "@/lib/ipd";
+import { isEmrCopy } from "@/lib/ipd-emr-copy";
 import {
   defaultChecklist, defaultConsents, defaultEducation, defaultImplant, defaultNurse, defaultOtNotes, defaultPostOp,
   completeEducation, defaultTreatment, educationAdvice, educationStage, emrMedsToOrders, isV2, type EducationData, type FormContext,
@@ -95,6 +96,13 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     where: { visit: { patientId: v.patient.id, ...scope }, status: { not: SUPERSEDED } },
     orderBy: { createdAt: "desc" },
     select: { id: true, testName: true, laterality: true, notes: true, resultRef: true, resultAt: true, extraResultRefs: true, updatedAt: true, createdAt: true, priority: true, doctorNotes: true, status: true },
+  });
+
+  // The patient's latest EMR visit (up to the discharge, once discharged): the discharge summary's EMR summary
+  const latest = await prisma.visit.findFirst({
+    where: { patientId: v.patient.id, ...scope, date: { lte: a.dischargedAt ?? new Date() } },
+    orderBy: { date: "desc" },
+    select: { id: true, date: true, generalExam: { select: { chiefComplaint: true } }, diagnoses: { select: { description: true, laterality: true }, orderBy: { createdAt: "asc" } } },
   });
 
   // EMR details for the discharge draft: the admitting visit first, then the
@@ -242,7 +250,8 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     nurse: defaultNurse(a.admissionType),
     otNotes: defaultOtNotes(ctx, otTemplateSteps(a)),
     postOpNotes: defaultPostOp(),
-    discharge: buildDischargeDraft({
+    discharge: (() => {
+      const draft = buildDischargeDraft({
       type: a.admissionType,
       doctor: v.doctor.name,
       admittedOn: a.admittedOn,
@@ -279,7 +288,11 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
         const x = row ? parse(row.data) : null;
         return x && x.v === 2 ? { surgeon: x.surgeon, anaesthesia: x.anaesthesia, eye: x.eye, implant: x.implant, procedure: x.procedure, complications: x.complications } : null;
       })(),
-    }),
+    });
+      // Medicines, advice and follow-up as the last doctor's note left them
+      const last = a.doctorNotes.map((n) => (n.data ? parse(n.data) : null)).find(isEmrCopy);
+      return last ? { ...draft, ...fromLastNote(last) } : draft;
+    })(),
   };
 
   const data: FileData = {
@@ -322,6 +335,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     shiftedToOtAt: a.shiftedToOtAt?.toISOString() ?? null,
     returnedFromOtAt: a.returnedFromOtAt?.toISOString() ?? null,
     dischargedAt: a.dischargedAt?.toISOString() ?? null,
+    latestVisit: latest ? { id: latest.id, date: latest.date.toISOString(), complaint: latest.generalExam?.chiefComplaint ?? null, diagnoses: latest.diagnoses } : null,
     dischargedBy: a.dischargedBy,
     dischargeNotes: a.dischargeNotes,
     payment: counselling

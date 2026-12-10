@@ -1447,28 +1447,22 @@ function DietStageEditor({ stage, s, set, editable, canLog, addLog, log, planOnl
  * arrow buttons, a Today button (when today is out of view), snapping, and the
  * mouse wheel scrolls it sideways.
  */
-type StripSync = { register: (el: HTMLDivElement) => () => void; onScroll: (el: HTMLDivElement) => void };
+type StripSync = {
+  register: (el: HTMLDivElement) => () => void;
+  onScroll: (el: HTMLDivElement) => void;
+  measure: () => void;
+  step: (dir: 1 | -1, by: number) => void;
+  goToday: (smooth: boolean) => void;
+};
 
-function ScrollStrip({ children, sync }: { children: React.ReactNode; sync?: StripSync }) {
+/** One drug's row of day cards. Every row scrolls together; the arrows are one common control in the chart header. */
+function ScrollStrip({ children, sync }: { children: React.ReactNode; sync: StripSync }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [edge, setEdge] = useState({ left: false, right: false, today: false });
-  const measure = () => {
+  useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
     const t = box.querySelector<HTMLElement>("[data-today]");
-    const outside = !!t && (t.offsetLeft - box.offsetLeft < box.scrollLeft || t.offsetLeft - box.offsetLeft + t.offsetWidth > box.scrollLeft + box.clientWidth);
-    setEdge({ left: box.scrollLeft > 2, right: box.scrollLeft + box.clientWidth < box.scrollWidth - 2, today: outside });
-  };
-  const goToday = (smooth: boolean) => {
-    const box = ref.current;
-    const t = box?.querySelector<HTMLElement>("[data-today]");
-    if (box && t) box.scrollTo({ left: Math.max(0, t.offsetLeft - box.offsetLeft - 8), behavior: smooth ? "smooth" : "auto" });
-  };
-  useLayoutEffect(() => {
-    goToday(false);
-    measure();
-    const box = ref.current;
-    if (!box) return;
+    if (t) box.scrollTo({ left: Math.max(0, t.offsetLeft - box.offsetLeft - 8), behavior: "auto" });
     // The wheel moves the row sideways while it can; at either end the page scrolls as usual
     const wheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
@@ -1478,21 +1472,13 @@ function ScrollStrip({ children, sync }: { children: React.ReactNode; sync?: Str
       box.scrollLeft += e.deltaY;
     };
     box.addEventListener("wheel", wheel, { passive: false });
-    window.addEventListener("resize", measure);
-    const unregister = sync?.register(box);
-    return () => { box.removeEventListener("wheel", wheel); window.removeEventListener("resize", measure); unregister?.(); };
+    const unregister = sync.register(box);
+    return () => { box.removeEventListener("wheel", wheel); unregister(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const step = (dir: 1 | -1) => ref.current?.scrollBy({ left: dir * Math.max(160, (ref.current?.clientWidth ?? 0) * 0.75), behavior: "smooth" });
-  const arrow = "grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--color-border)] bg-white text-[var(--color-ink-600)] shadow-sm transition enabled:hover:bg-[var(--color-surface-sunken)] disabled:opacity-30";
   return (
-    <div className="flex items-center gap-1.5">
-      <button type="button" aria-label="Earlier days" disabled={!edge.left} onClick={() => step(-1)} className={arrow}><ChevronLeft size={14} /></button>
-      <div ref={ref} onScroll={() => { measure(); if (ref.current) sync?.onScroll(ref.current); }} className="flex min-w-0 flex-1 snap-x snap-mandatory gap-1.5 overflow-x-auto scroll-smooth py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {children}
-      </div>
-      {edge.today && <button type="button" onClick={() => goToday(true)} className="shrink-0 rounded-full bg-[var(--color-primary-600)] px-2.5 py-1 text-[10.5px] font-bold text-white shadow-sm hover:bg-[var(--color-primary-700)]">Today</button>}
-      <button type="button" aria-label="Later days" disabled={!edge.right} onClick={() => step(1)} className={arrow}><ChevronRight size={14} /></button>
+    <div ref={ref} data-strip="1" onScroll={() => { if (ref.current) sync.onScroll(ref.current); }} className="flex min-w-0 snap-x snap-mandatory gap-1.5 overflow-x-auto scroll-smooth py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {children}
     </div>
   );
 }
@@ -1514,7 +1500,7 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
     if (!stopping || reasons.length === 0) return;
     const reason = reasons.join(", ");
     patch(stopping.id, { stopped: true, stoppedBy: f.me, stoppedAt: new Date().toISOString(), stoppedReason: reason });
-    void noteStop?.(`${[stopping.name, stopping.dose, eyeOf(stopping), stopping.frequency].filter(Boolean).join(" ")} (reason: ${reason})`);
+    void noteStop?.(`${[eyeOf(stopping), stopping.name, stopping.dose, stopping.frequency].filter(Boolean).join(" ")} (reason: ${reason})`);
     setStopping(null);
   };
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -1549,8 +1535,10 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
   // Each drug runs from its start to its end date; after that its course is completed
   const courseDone = (d: DrugOrder) => { const e = drugRange(d).end; return !d.stopped && !!e && today > e; };
   const daysOf = (d: DrugOrder): string[] => {
-    const { start, end } = drugRange(d);
-    if (!start || !end) return [today];
+    const { start, end: courseEnd, stopDay } = drugRange(d);
+    if (!start) return [today];
+    // A continuous drug (no end date) runs from its start up to today, or to the day it was stopped
+    const end = courseEnd || (stopDay && stopDay < today ? stopDay : today);
     const out: string[] = [];
     for (let t = new Date(`${start}T00:00:00Z`).getTime(), e = new Date(`${end}T00:00:00Z`).getTime(); t <= e && out.length < 400; t += 86400000) out.push(new Date(t).toISOString().slice(0, 10));
     return out;
@@ -1567,21 +1555,68 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
     return Number.isNaN(at) || Date.now() <= at + 24 * 3600 * 1000;
   };
   // Every drug shows the same dates in the same columns, and scrolling any row scrolls them all: scrolling just means another date
-  const chartDates = [...new Set([today, ...active.flatMap((d) => (scheduleFor(d.frequency).length ? daysOf(d) : []))])].sort();
-  const cardW = Math.max(1, ...active.map((d) => scheduleFor(d.frequency).length)) * 72 + 18;
+  const chartDates = [...new Set([today, ...drugs.flatMap((d) => (scheduleFor(d.frequency).length ? daysOf(d) : []))])].sort();
+  const cardW = Math.max(1, ...drugs.map((d) => scheduleFor(d.frequency).length)) * 72 + 18;
+  const [edge, setEdge] = useState({ left: false, right: false, today: false });
   const strips = useRef(new Set<HTMLDivElement>());
   const driver = useRef<HTMLDivElement | null>(null);
   const idleTimer = useRef<number | undefined>(undefined);
-  const sync = useMemo<StripSync>(() => ({
-    register: (el) => { strips.current.add(el); return () => { strips.current.delete(el); }; },
-    onScroll: (el) => {
-      if (driver.current && driver.current !== el) return; // only the row being scrolled leads
-      driver.current = el;
-      strips.current.forEach((o) => { if (o !== el && Math.abs(o.scrollLeft - el.scrollLeft) > 1) o.scrollTo({ left: el.scrollLeft, behavior: "instant" as ScrollBehavior }); });
-      window.clearTimeout(idleTimer.current);
-      idleTimer.current = window.setTimeout(() => { driver.current = null; }, 150);
-    },
-  }), []);
+  const sync = useMemo<StripSync>(() => {
+    const lead = () => strips.current.values().next().value as HTMLDivElement | undefined;
+    const measure = () => {
+      const box = lead();
+      if (!box) { setEdge({ left: false, right: false, today: false }); return; }
+      const t = box.querySelector<HTMLElement>("[data-today]");
+      const outside = !!t && (t.offsetLeft - box.offsetLeft < box.scrollLeft || t.offsetLeft - box.offsetLeft + t.offsetWidth > box.scrollLeft + box.clientWidth);
+      setEdge({ left: box.scrollLeft > 2, right: box.scrollLeft + box.clientWidth < box.scrollWidth - 2, today: outside });
+    };
+    return {
+      register: (el) => { strips.current.add(el); requestAnimationFrame(measure); return () => { strips.current.delete(el); requestAnimationFrame(measure); }; },
+      onScroll: (el) => {
+        measure();
+        if (driver.current && driver.current !== el) return; // only the row being scrolled leads
+        driver.current = el;
+        strips.current.forEach((o) => { if (o !== el && Math.abs(o.scrollLeft - el.scrollLeft) > 1) o.scrollTo({ left: el.scrollLeft, behavior: "instant" as ScrollBehavior }); });
+        window.clearTimeout(idleTimer.current);
+        idleTimer.current = window.setTimeout(() => { driver.current = null; }, 150);
+      },
+      measure,
+      // One day at a time: the lead row moves and every other row follows it
+      step: (dir, by) => lead()?.scrollBy({ left: dir * by, behavior: "smooth" }),
+      goToday: (smooth) => {
+        const box = lead();
+        const t = box?.querySelector<HTMLElement>("[data-today]");
+        if (box && t) box.scrollTo({ left: Math.max(0, t.offsetLeft - box.offsetLeft - 8), behavior: smooth ? "smooth" : "auto" });
+      },
+    };
+  }, []);
+  useEffect(() => {
+    window.addEventListener("resize", sync.measure);
+    return () => window.removeEventListener("resize", sync.measure);
+  }, [sync]);
+  // Adding or changing a medicine adds days to the rows: check the arrows again
+  const chartKey = `${chartDates.join(",")}|${cardW}|${drugs.length}`;
+  useEffect(() => {
+    const id = requestAnimationFrame(sync.measure);
+    return () => cancelAnimationFrame(id);
+  }, [sync, chartKey]);
+  const dayStep = cardW + 6;
+  // Touch screens: a sideways swipe anywhere on a medicine row moves to the previous or next day
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const onSwipeStart = (e: React.TouchEvent) => {
+    if ((e.target as HTMLElement).closest("[data-strip]")) { swipe.current = null; return; } // the day cards scroll by themselves
+    swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+  const onSwipeEnd = (e: React.TouchEvent) => {
+    const s0 = swipe.current;
+    swipe.current = null;
+    if (!s0) return;
+    const dx = e.changedTouches[0].clientX - s0.x;
+    const dy = e.changedTouches[0].clientY - s0.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) sync.step(dx < 0 ? 1 : -1, dayStep);
+  };
+  const hasStrips = drugs.some((d) => scheduleFor(d.frequency).length > 0);
+  const arrowBtn = "grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--color-border)] bg-white text-[var(--color-ink-600)] shadow-sm transition enabled:hover:bg-[var(--color-surface-sunken)] disabled:opacity-30";
   const running = active.filter((d) => !courseDone(d) && (!d.start || d.start <= today));
   const totalSlots = running.reduce((n, d) => n + scheduleFor(d.frequency).length, 0);
   const totalGiven = running.reduce((n, d) => n + scheduleFor(d.frequency).filter((s) => givenToday(d.id, s)).length, 0);
@@ -1639,11 +1674,12 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
           if (d.stopped && d.stoppedAt && at >= Date.parse(d.stoppedAt)) return { kind: "stopped" as const };
           return { kind: at < now ? "missed" as const : "due" as const };
         };
+        const gridCell = "border-b border-r border-[var(--color-ink-200)]";
         const symbol = (c: ReturnType<typeof cellOf>, slot: string) => {
           if (c.kind === "given") return <span title={`Given at ${time(c.at)}`} className="flex flex-col items-center leading-none text-emerald-600"><Check size={15} strokeWidth={2.5} /><span className="mt-0.5 text-[9.5px] font-medium tabular-nums">{time(c.at)}</span></span>;
           if (c.kind === "missed") return <span title={`${slot} dose missed`} className="flex flex-col items-center leading-none text-red-400"><X size={14} strokeWidth={2} /><span className="mt-0.5 text-[9.5px] font-medium text-[var(--color-ink-400)]">Missed</span></span>;
           if (c.kind === "stopped") return <span title="Stopped" className="text-[var(--color-ink-300)]"><Minus size={14} /></span>;
-          if (c.kind === "due") return <span title="Not yet due" className="text-[var(--color-ink-300)]">·</span>;
+          if (c.kind === "due") return null;
           return null;
         };
         return (
@@ -1655,24 +1691,25 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                   <p className="flex items-center gap-4 text-[11.5px] text-[var(--color-ink-500)]">
                     <span className="inline-flex items-center gap-1"><Check size={13} strokeWidth={2.5} className="text-emerald-600" />Given</span>
                     <span className="inline-flex items-center gap-1"><X size={13} strokeWidth={2} className="text-red-400" />Missed</span>
-                    <span className="inline-flex items-center gap-1"><span className="text-[var(--color-ink-300)]">·</span>Not yet due</span>
+                    <span className="inline-flex items-center gap-1"><span className="inline-block h-3 w-3 border border-[var(--color-ink-200)]" />Not yet due</span>
                     <span className="inline-flex items-center gap-1"><Minus size={12} className="text-[var(--color-ink-300)]" />Stopped</span>
                   </p>
                 </div>
                 <button type="button" onClick={() => setPreviewOpen(false)} aria-label="Close" className="rounded-lg p-1.5 text-[var(--color-ink-400)] hover:bg-[var(--color-surface-sunken)]"><X size={16} /></button>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto">
-                <table className="border-separate border-spacing-0 text-xs">
+              <div className="min-h-0 flex-1 overflow-auto p-3">
+                {/* A printed-style medication chart: Medication | Time | one boxed column per date */}
+                <table className="border-separate border-spacing-0 border-l border-t border-[var(--color-ink-200)] text-xs">
                   <thead className="sticky top-0 z-20">
                     <tr>
-                      <th className="sticky left-0 z-30 min-w-[5rem] border-b border-[var(--color-border)] bg-white" />
+                      <th className={`${gridCell} sticky left-0 z-30 w-[15rem] min-w-[15rem] bg-[var(--color-primary-50)] px-3 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>Medication</th>
+                      <th className={`${gridCell} sticky left-[15rem] z-30 w-[5.5rem] min-w-[5.5rem] bg-[var(--color-primary-50)] px-2 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>Time</th>
                       {dates.map((k) => {
                         const [wd, rest = ""] = dayDate(k, false).split(", ");
                         return (
-                          <th key={k} className={`min-w-[4.5rem] border-b border-[var(--color-border)] bg-white px-2 py-2 text-center font-semibold ${k === today ? "text-[var(--color-primary-700)]" : "text-[var(--color-ink-500)]"}`}>
-                            <span className="block text-[10px] uppercase tracking-wide opacity-75">{wd}</span>
-                            <span className="block text-[12px]">{rest}</span>
-                            {k === today && <span className="mx-auto mt-0.5 block h-0.5 w-5 rounded-full bg-[var(--color-primary-600)]" />}
+                          <th key={k} className={`${gridCell} min-w-[3.75rem] px-1 py-1.5 text-center font-semibold ${k === today ? "bg-[var(--color-primary-600)] text-white" : "bg-[var(--color-primary-50)] text-[var(--color-ink-700)]"}`}>
+                            <span className="block text-[11px] leading-tight">{wd}</span>
+                            <span className="block text-[10px] font-medium leading-tight opacity-80">{rest}</span>
                           </th>
                         );
                       })}
@@ -1684,34 +1721,34 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                       const cells = sl.flatMap((x) => daysOf(d).map((k) => cellOf(d, k, x)));
                       const given = cells.filter((c) => c.kind === "given").length;
                       const missed = cells.filter((c) => c.kind === "missed").length;
+                      const rg = drugRange(d);
+                      const rows = sl.length === 0 ? [""] : sl;
+                      const medCell = (
+                        <td rowSpan={rows.length} className={`${gridCell} sticky left-0 z-10 w-[15rem] min-w-[15rem] bg-white px-3 py-2 align-top`}>
+                          <p className={`text-[12.5px] font-bold leading-snug text-[var(--color-ink-900)] ${d.stopped ? "line-through opacity-60" : ""}`}>
+                            {eyeOf(d) && <span className="mr-1 font-extrabold text-[var(--color-primary-700)]">{eyeOf(d)}</span>}{d.name}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[var(--color-ink-500)]">{[d.dose, d.route, d.frequency].filter(Boolean).join(" · ")}</p>
+                          {rg.start && <p className="text-[11px] text-[var(--color-ink-500)]">{dayDate(rg.start, false)}{rg.end ? ` to ${dayDate(rg.end, false)}` : ""}</p>}
+                          {sl.length > 0 && <p className="text-[11px] text-[var(--color-ink-500)]">{given} given{missed > 0 && <span className="text-red-500">, {missed} missed</span>}</p>}
+                          {d.stopped && <p className="text-[11px] text-[var(--color-ink-500)]">Stopped{d.stoppedReason ? `: ${d.stoppedReason}` : ""}</p>}
+                        </td>
+                      );
                       return (
                         <Fragment key={d.id}>
-                          <tr>
-                            <td colSpan={dates.length + 1} className="border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/50 p-0">
-                              <div className="sticky left-0 flex w-max max-w-[88vw] flex-wrap items-baseline gap-x-2 px-4 py-1.5">
-                                {eyeOf(d) && <span className="text-sm font-extrabold text-[var(--color-primary-700)]">{eyeOf(d)}</span>}
-                                <span className={`text-sm font-bold text-[var(--color-ink-900)] ${d.stopped ? "line-through opacity-60" : ""}`}>{d.name}</span>
-                                <span className="text-[11px] text-[var(--color-ink-500)]">{[d.dose, d.route, d.frequency].filter(Boolean).join(" · ")}</span>
-                                {drugRange(d).start && <span className="text-[11px] text-[var(--color-ink-500)]">· {dayDate(drugRange(d).start, false)}{drugRange(d).end ? ` to ${dayDate(drugRange(d).end, false)}` : ""}</span>}
-                                {sl.length > 0 && <span className="text-[11px] text-[var(--color-ink-500)]">· {given} given{missed > 0 && <span className="text-red-500">, {missed} missed</span>}</span>}
-                                {d.stopped && <span className="text-[11px] text-[var(--color-ink-500)]">Stopped{d.stoppedReason ? `: ${d.stoppedReason}` : ""}</span>}
-                              </div>
-                            </td>
-                          </tr>
-                          {sl.length === 0 ? (
-                            <tr>
-                              <td className="sticky left-0 z-10 border-b border-[var(--color-border)]/60 bg-white px-4 py-1.5 text-[11.5px] font-semibold text-[var(--color-ink-600)]">As needed</td>
+                          {rows.map((x, ri) => (
+                            <tr key={x || "sos"}>
+                              {ri === 0 && medCell}
+                              <td className={`${gridCell} sticky left-[15rem] z-10 w-[5.5rem] min-w-[5.5rem] bg-white px-2 py-1.5 text-[11.5px] font-semibold text-[var(--color-ink-700)]`}>
+                                {x ? <span className="inline-flex items-center gap-1.5">{slotIcon(x)}{x}</span> : "As needed"}
+                              </td>
                               {dates.map((k) => {
-                                const n = doses.filter((e) => e.meta?.drugId === d.id && e.meta?.slot === "SOS" && e.meta?.date === k).length;
-                                return <td key={k} className="border-b border-[var(--color-border)]/60 py-1.5 text-center text-[12px] font-bold text-emerald-600">{n > 0 ? n : ""}</td>;
+                                if (!x) {
+                                  const n = doses.filter((e) => e.meta?.drugId === d.id && e.meta?.slot === "SOS" && e.meta?.date === k).length;
+                                  return <td key={k} className={`${gridCell} h-10 text-center text-[12px] font-bold text-emerald-600 ${k === today ? "bg-[var(--color-primary-50)]/60" : ""}`}>{n > 0 ? n : ""}</td>;
+                                }
+                                return <td key={k} className={`${gridCell} h-10 ${k === today ? "bg-[var(--color-primary-50)]/60" : ""}`}><div className="grid place-items-center">{symbol(cellOf(d, k, x), x)}</div></td>;
                               })}
-                            </tr>
-                          ) : sl.map((x) => (
-                            <tr key={x}>
-                              <td className="sticky left-0 z-10 border-b border-[var(--color-border)]/60 bg-white px-4 py-1.5 text-[11.5px] font-semibold text-[var(--color-ink-600)]"><span className="inline-flex items-center gap-1.5">{slotIcon(x)}{x}</span></td>
-                              {dates.map((k) => (
-                                <td key={k} className={`border-b border-[var(--color-border)]/60 py-1.5 ${k === today ? "bg-[var(--color-primary-50)]/60" : ""}`}><div className="grid place-items-center">{symbol(cellOf(d, k, x), x)}</div></td>
-                              ))}
                             </tr>
                           ))}
                         </Fragment>
@@ -1756,6 +1793,13 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
             </div>
           </div>
           <div className="flex items-center gap-2 text-[11px] font-bold">
+            {hasStrips && (
+              <div className="flex items-center gap-1.5">
+                <button type="button" aria-label="Previous day" disabled={!edge.left} onClick={() => sync.step(-1, dayStep)} className={arrowBtn}><ChevronLeft size={14} /></button>
+                {edge.today && <button type="button" onClick={() => sync.goToday(true)} className="shrink-0 rounded-full bg-[var(--color-primary-600)] px-2.5 py-1 text-[10.5px] font-bold text-white shadow-sm hover:bg-[var(--color-primary-700)]">Today</button>}
+                <button type="button" aria-label="Next day" disabled={!edge.right} onClick={() => sync.step(1, dayStep)} className={arrowBtn}><ChevronRight size={14} /></button>
+              </div>
+            )}
             {drugs.length > 0 && <button type="button" onClick={() => setPreviewOpen(true)} className={`${btnG} !rounded-full !py-1`}><Eye size={12} /> Preview</button>}
             <span className="rounded-full bg-[var(--color-primary-100)] px-2.5 py-1 text-[var(--color-primary-700)]">{active.length} active</span>
             {totalSlots > 0 && <span className={`rounded-full px-2.5 py-1 ${totalGiven === totalSlots ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{totalGiven === totalSlots ? "All doses given" : `${totalGiven}/${totalSlots} given`}</span>}
@@ -1774,7 +1818,7 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                 const slots = scheduleFor(d.frequency);
                 const sos = doses.filter((e) => e.meta?.drugId === d.id && e.meta?.slot === "SOS" && e.meta?.date === today);
                 return (
-                  <li key={d.id} className={`grid items-center gap-x-4 gap-y-1 rounded-2xl px-3 py-1.5 ring-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_auto] ring-[var(--color-border)] transition ${d.stopped ? "bg-[var(--color-surface-sunken)]/70" : "bg-white"}`}>
+                  <li key={d.id} onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd} className={`grid items-center gap-x-4 gap-y-1 rounded-2xl px-3 py-1.5 ring-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_auto] ring-[var(--color-border)] transition ${d.stopped ? "bg-[var(--color-surface-sunken)]/70" : "bg-white"}`}>
                     <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                       <span className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-xl ${d.stopped ? "bg-[var(--color-ink-100)] text-[var(--color-ink-400)]" : tint.avatar}`}>
@@ -1811,8 +1855,8 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                       );
                     })()}
                     </div>
-                    {!d.stopped && (
-                      <div className="min-w-0">
+                    {d.stopped && slots.length === 0 ? <div /> : (
+                      <div className={`min-w-0 ${d.stopped ? "opacity-70" : ""}`}>
                         {slots.length === 0 ? (
                           <div className="flex flex-wrap items-center gap-1">
                             {sos.map((g, i) => <span key={i} className="rounded-full bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white">✓ {time(g.at)}</span>)}
@@ -1824,7 +1868,9 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                               const rg = drugRange(d);
                               const isToday = k === today;
                               const isFuture = k > today;
-                              const inCourse = daysOf(d).includes(k);
+                              // A continuous drug (no end date) keeps going: its later days show the doses, not yet due
+                              const continuing = !rg.end && !d.stopped && !!rg.start && k > today;
+                              const inCourse = (daysOf(d).includes(k) || continuing) && !(rg.stopDay && k > rg.stopDay);
                               const box = `flex shrink-0 snap-start flex-col gap-1 rounded-lg border px-2 py-1 ${isToday ? "border-[var(--color-primary-300)] bg-[var(--color-primary-50)]/50" : "border-[var(--color-border)] bg-white"}`;
                               if (!inCourse) {
                                 return (
@@ -1833,7 +1879,7 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                                       {dayDate(k, false)}
                                       {isToday && <span className="rounded-full bg-[var(--color-primary-600)] px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white">Today</span>}
                                     </p>
-                                    <p className="py-1 text-[11px] font-semibold text-[var(--color-ink-400)]">{rg.start && k < rg.start ? "Not started" : "Course completed"}</p>
+                                    <p className="py-1 text-[11px] font-semibold text-[var(--color-ink-400)]">{rg.start && k < rg.start ? "Not started" : rg.stopDay && k > rg.stopDay ? "Stopped" : "Course completed"}</p>
                                   </div>
                                 );
                               }
@@ -1848,7 +1894,7 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                                   <div className="flex items-center gap-1">
                                     {slots.map((x) => {
                                       const g = givenOn(d.id, x, k);
-                                      const open = slotOpen(d.id, k, x);
+                                      const open = !d.stopped && slotOpen(d.id, k, x);
                                       return g ? (
                                         <button key={x} type="button" disabled={!open || !canLog || pending || undoing} onClick={() => unGive(d, x, k)} title={open && canLog ? `${g.by}, ${time(g.at)} · tap to undo (editable for 24 hours from the first edit)` : `${g.by}, ${time(g.at)} · locked, 24 hours passed since the first edit`}
                                           className="inline-flex flex-col items-center gap-px rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-500 px-2.5 py-0.5 text-[11px] font-bold leading-none text-white shadow-[0_1px_4px_rgba(16,185,129,0.35)] transition enabled:hover:scale-105 disabled:cursor-default">
@@ -1869,7 +1915,6 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                         )}
                       </div>
                     )}
-                    {d.stopped && <div />}
                     <div className="flex items-start justify-end">
                       {editable && (
                         d.stopped

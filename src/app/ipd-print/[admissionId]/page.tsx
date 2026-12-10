@@ -3,8 +3,10 @@ import { requirePermission } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { visitRecordScope } from "@/lib/patient-access";
 import { isDischargeData } from "@/lib/ipd";
+import { isEmrCopy } from "@/lib/ipd-emr-copy";
 import { DischargeDocument } from "../../(app)/ipd/[admissionId]/DischargeDocument";
 import { PrintBar } from "./PrintBar";
+import { getVisitEmrData } from "../../(app)/patients/[udid]/emr-viewer-action";
 
 export const metadata = { title: "Discharge Summary" };
 
@@ -20,11 +22,13 @@ export default async function DischargePrintPage({ params, searchParams }: { par
     where: { id: admissionId, visit: { ...scope, finalizedAt: { not: null } } },
     include: {
       forms: { where: { key: "discharge" } },
+      doctorNotes: { where: { data: { not: null } }, orderBy: { createdAt: "desc" }, take: 5 },
       visit: {
         select: {
           hospital: { select: { name: true, address: true, contact: true, logoUrl: true, email: true } },
           doctor: { select: { name: true, qualifications: true, medicalRegNumber: true, specialty: true } },
           patient: { select: { id: true, name: true, udid: true, uhid: true, age: true, sex: true, mobile: true } },
+          patientId: true,
         },
       },
     },
@@ -44,6 +48,18 @@ export default async function DischargePrintPage({ params, searchParams }: { par
     );
   }
 
+  // The EMR summary section: the patient's latest EMR visit up to the discharge, loaded here so it is ready before printing
+  const latest = await prisma.visit.findFirst({
+    where: { patientId: v.patientId, ...scope, date: { lte: a.dischargedAt ?? new Date() } },
+    orderBy: { date: "desc" },
+    select: { id: true, date: true, generalExam: { select: { chiefComplaint: true } }, diagnoses: { select: { description: true, laterality: true }, orderBy: { createdAt: "asc" } } },
+  });
+  const latestVisit = latest ? { id: latest.id, date: latest.date.toISOString(), complaint: latest.generalExam?.chiefComplaint ?? null, diagnoses: latest.diagnoses } : null;
+  const latestVisitData = latest ? await getVisitEmrData(latest.id) : null;
+  // Condition at discharge: the last signed doctor's note
+  const note = a.doctorNotes.map((n) => { try { return { n, copy: JSON.parse(n.data ?? "") as unknown }; } catch { return null; } }).find((x) => x && isEmrCopy(x.copy));
+  const lastNote = note && isEmrCopy(note.copy) ? { at: note.n.createdAt.toISOString(), by: note.n.byName, copy: note.copy } : null;
+
   return (
     <main className="min-h-screen bg-gray-100 print:bg-white">
       <style>{"@page { size: A4; margin: 10mm 0; }"}</style>
@@ -60,6 +76,7 @@ export default async function DischargePrintPage({ params, searchParams }: { par
               type: a.admissionType, typeOther: a.admissionTypeOther,
               admittedOn: a.admittedOn.toISOString(),
               signed: a.status === "DISCHARGED" && a.dischargedBy ? { by: a.dischargedBy, at: (form.frozenAt ?? a.dischargedAt ?? new Date()).toISOString() } : null,
+              latestVisit, latestVisitData, lastNote,
             }}
           />
         </div>

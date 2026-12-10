@@ -2,6 +2,7 @@
 // file screens and the server actions read the same definitions.
 
 import { toDateDay } from "./ist";
+import { medsOf, parsePostOp, type EmrCopy } from "./ipd-emr-copy";
 
 export type AdmissionType = "CONSERVATIVE" | "PRE_OP" | "OTHERS";
 export type IpdStatus = "ADMITTED" | "IN_OT" | "POST_OP" | "DISCHARGED";
@@ -415,7 +416,34 @@ export interface DischargeData {
   followUpNote: string;
   /** Which tabs and sections the summary has (the doctor can remove and add them). */
   layout?: DischargeLayout;
+  /** The latest EMR visit's summary in the Clinical tab: Short, Long, or Custom (the ticked EMR sections). */
+  emrSummary?: DischargeEmrSummary;
+  /** Condition at discharge: how the last doctor's note is shown (Short, Long or the prose Summary). */
+  conditionSummary?: NoteSummaryMode;
 }
+
+export type NoteSummaryMode = "short" | "long" | "summary";
+/** The last doctor's note before discharge (a signed note with its own copy of the EMR). */
+export interface LastDoctorNote { at: string; by: string; copy: EmrCopy }
+
+/** Medicines, advice and follow-up as the last doctor's note left them (only the parts it has). */
+export function fromLastNote(copy: EmrCopy): Partial<Pick<DischargeData, "meds" | "advice" | "followUpDate" | "followUpNote">> {
+  const out: Partial<Pick<DischargeData, "meds" | "advice" | "followUpDate" | "followUpNote">> = {};
+  const snap = medsOf(copy);
+  const meds: DischargeMed[] = snap.length
+    ? snap.map((m) => ({ name: m.name, dose: m.dose, eye: m.eye, frequency: m.frequency, duration: "", route: m.route, instructions: m.instructions }))
+    : parsePostOp(copy.ipd?.postOpMeds ?? "").map((m) => ({ name: m.name, dose: m.dose, eye: m.eye, frequency: m.frequency, duration: m.duration, route: m.route, instructions: m.instructions }));
+  if (meds.length) out.meds = meds;
+  const v = copy.visit ?? {};
+  const advice = [typeof v.adviseNotes === "string" ? v.adviseNotes.trim() : "", copy.ipd?.dischargeNote?.trim() ?? ""].filter(Boolean).join("\n");
+  if (advice) out.advice = advice;
+  if (v.followUpDate) out.followUpDate = istDay(v.followUpDate as string);
+  if (typeof v.inViewOf === "string" && v.inViewOf.trim() && !v.inViewOf.trim().startsWith("[")) out.followUpNote = v.inViewOf.trim();
+  return out;
+}
+
+export type EmrSummaryMode = "short" | "long" | "custom";
+export interface DischargeEmrSummary { mode: EmrSummaryMode; sections: string[] }
 
 /* The summary is a set of tabs, each holding sections. Both can be removed and added back. */
 export interface DischargeLayout {
@@ -426,19 +454,20 @@ export interface DischargeLayout {
 export const DISCHARGE_SECTIONS: Record<string, { title: string; about: string }> = {
   discharge: { title: "Discharge", about: "Date, consultant and type of discharge" },
   diagnosis: { title: "Diagnosis and complaints", about: "Diagnosis, complaints, history, allergies" },
+  emrSummary: { title: "Ophthal summary", about: "Short, long or custom summary of the latest visit's Ophthal tab" },
   exam: { title: "Examination on admission", about: "Vision, IOP, anterior and posterior segment" },
   investigations: { title: "Investigations", about: "Tests ordered and their reports" },
   procedure: { title: "Procedure", about: "Surgery, anaesthesia, implant, surgeon" },
   course: { title: "Course in hospital", about: "The stay as a timeline" },
   condition: { title: "Condition at discharge", about: "General condition" },
-  meds: { title: "Medicines on discharge", about: "From the treatment chart" },
+  meds: { title: "Medicines on discharge", about: "From the last doctor's note" },
   advice: { title: "Advice", about: "Care, diet and warning signs" },
   followup: { title: "Follow-up", about: "Review date and reason" },
   signoff: { title: "Sign-off", about: "Electronic signature note" },
 };
 export const DEFAULT_DISCHARGE_TABS: DischargeLayout["tabs"] = [
   { id: "t-discharge", name: "Discharge", sections: ["discharge", "diagnosis"] },
-  { id: "t-clinical", name: "Clinical", sections: ["exam", "investigations"] },
+  { id: "t-clinical", name: "Clinical", sections: ["emrSummary", "exam", "investigations"] },
   { id: "t-course", name: "Procedure & course", sections: ["procedure", "course", "condition"] },
   { id: "t-meds", name: "Medicines & follow-up", sections: ["meds", "advice", "followup", "signoff"] },
 ];
@@ -455,6 +484,7 @@ const SECTION_EMPTY: Record<string, Partial<DischargeData>> = {
   meds: { meds: [] },
   advice: { advice: "", warning: "" },
   followup: { followUpDate: "", followUpNote: "" },
+  emrSummary: { emrSummary: undefined },
 };
 /** The ids of the sections that are in some tab. */
 export const placedSections = (l: DischargeLayout) => new Set(l.tabs.flatMap((t) => t.sections));
