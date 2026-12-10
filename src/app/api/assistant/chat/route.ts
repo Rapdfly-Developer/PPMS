@@ -1,5 +1,5 @@
 /**
- * AI Chat (EMR chatbot)
+ * Vili Chat (EMR chatbot)
  *
  * GET  /api/assistant/chat?visitId=...   saved conversation for this user and patient
  * POST /api/assistant/chat               { visitId, message } -> streamed plain-text answer
@@ -142,7 +142,7 @@ export async function POST(req: Request) {
   if (!patient) return json("Visit not found", 404);
 
   if (!assistantConfigured()) {
-    return json("Vili Chat is not set up yet. Add GROQ_API_KEY or GEMINI_API_KEY to the server environment.", 503);
+    return json("Vili Chat is not set up yet. Add VILI_CHAT_GROQ_API_KEY or VILI_CHAT_GEMINI_API_KEY to the server environment.", 503);
   }
 
   const scrub = makeScrubber(patient);
@@ -197,7 +197,8 @@ export async function POST(req: Request) {
     first = await chunks.next();
   } catch (err) {
     if (!(err instanceof AssistantError)) console.error("[assistant] chat failed", err);
-    return json("The AI service is busy or unavailable right now. Please try again in a minute.", 502);
+    const detail = err instanceof AssistantError && err.message ? ` (${err.message})` : "";
+    return json(`The AI service is busy or unavailable right now. Please try again in a minute.${detail}`, 502);
   }
   if (first.done) {
     return json("The AI did not return an answer. Please try again.", 502);

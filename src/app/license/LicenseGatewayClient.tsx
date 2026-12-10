@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { startTrial, activateLicenseKey, sendVerificationCode } from "./actions";
 import type { LicensePageData } from "./getLicenseData";
+import { payWithCashfree } from "@/lib/cashfree-client";
 
 /* ── Light theme palette ──────────────────────────────────────────────────────
    Matches the login page's ramp so the two entry screens read as one product.
@@ -151,7 +152,7 @@ const panelW: React.CSSProperties = { width: "100%", maxWidth: "var(--left-w)" }
 const STATS = [
   { val: "5,000+", label: "Doctors" },
   { val: "99.98%", label: "Uptime" },
-  { val: "7-day", label: "Free Trial" },
+  { val: "30-day", label: "Free Trial" },
 ];
 
 const TRUST = [
@@ -656,7 +657,7 @@ export function LicenseGatewayClient({ initial }: { initial: LicenseData }) {
                     Welcome to RF Health
                   </h2>
                   <p style={{ fontSize: "var(--fs-sm)", color: T.muted, marginTop: "4px", marginBottom: "var(--vgap)" }}>
-                    Start your free 7-day trial. No licence key required.
+                    Start your free 30-day trial. No licence key required.
                   </p>
 
                   <div className="flex flex-col gap-3.5">
@@ -961,7 +962,7 @@ export function LicenseGatewayClient({ initial }: { initial: LicenseData }) {
 
                     <InfoGrid rows={[
                       { label: "Licensed To", value: data.orgName ?? "—" },
-                      { label: "License Type", value: data.plan === "YEARLY" ? "Annual License" : data.plan === "5_DOCTORS" ? "5 Doctors Plan" : data.plan === "MONTHLY" ? "Monthly License" : data.plan ?? "Professional" },
+                      { label: "License Type", value: data.plan === "YEARLY" ? "Annual License" : data.plan === "MONTHLY" ? "Professional Monthly" : data.plan === "ENTERPRISE" ? "Enterprise Monthly" : data.plan ?? "Professional" },
                       { label: "Activation Date", value: fmt(data.activationDate) },
                       { label: "Expiry Date", value: fmt(data.expiryDate), highlight: status === "SUBSCRIPTION_EXPIRED" ? "red" : "green" },
                       { label: "License Key", value: mask(data.licenseKey), mono: true, small: true },
@@ -1013,6 +1014,7 @@ export function LicenseGatewayClient({ initial }: { initial: LicenseData }) {
       {showPlans && (
         <PlansModal
           doctorId={data.orgId ?? ""}
+          isFirstPayment={data.isFirstPayment ?? true}
           onClose={() => setShowPlans(false)}
           onActivateKey={() => { setShowPlans(false); router.push("/license/activate"); }}
           onSuccess={() => { setShowPlans(false); router.refresh(); }}
@@ -1023,7 +1025,9 @@ export function LicenseGatewayClient({ initial }: { initial: LicenseData }) {
 }
 
 /* ── Plans modal ────────────────────────────────────────────────────────────── */
-type PlanKey = "MONTHLY" | "5_DOCTORS" | "YEARLY";
+// Keys are the ones the payment server accepts (see api/cashfree/create-order):
+// ENTERPRISE = ₹1,299, MONTHLY = ₹2,999, YEARLY = annual.
+type PlanKey = "ENTERPRISE" | "MONTHLY" | "YEARLY";
 
 const PLANS_LIST: Array<{
   key: PlanKey;
@@ -1037,7 +1041,7 @@ const PLANS_LIST: Array<{
   features: string[];
 }> = [
   {
-    key: "MONTHLY",
+    key: "ENTERPRISE",
     name: "Monthly",
     price: "₹1,299",
     discountedPrice: "₹325",
@@ -1048,7 +1052,7 @@ const PLANS_LIST: Array<{
     features: ["1 doctor account", "Unlimited hospitals", "Appointments & EMR", "Prescriptions & billing", "Email support"],
   },
   {
-    key: "5_DOCTORS",
+    key: "MONTHLY",
     name: "5 Doctors",
     price: "₹2,999",
     discountedPrice: "₹750",
@@ -1062,7 +1066,7 @@ const PLANS_LIST: Array<{
     key: "YEARLY",
     name: "Yearly",
     price: "₹9,999",
-    discountedPrice: null,
+    discountedPrice: "₹2,499.75",
     per: "/ year",
     tagline: "Best value - save 2 months",
     badge: "Best Value",
@@ -1073,11 +1077,13 @@ const PLANS_LIST: Array<{
 
 function PlansModal({
   doctorId,
+  isFirstPayment,
   onClose,
   onActivateKey,
   onSuccess,
 }: {
   doctorId: string;
+  isFirstPayment: boolean;
   onClose: () => void;
   onActivateKey: () => void;
   onSuccess: () => void;
@@ -1085,73 +1091,14 @@ function PlansModal({
   const [buying, setBuying] = useState<PlanKey | "">("");
   const [payError, setPayError] = useState("");
 
-  useEffect(() => {
-    if (document.querySelector('script[src*="checkout.razorpay.com"]')) return;
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.async = true;
-    document.head.appendChild(s);
-  }, []);
-
   async function handleBuy(planKey: PlanKey) {
     if (!doctorId) { setPayError("Doctor ID not found. Please refresh and try again."); return; }
     setPayError("");
     setBuying(planKey);
-    try {
-      const res = await fetch("/api/razorpay/create-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: planKey, doctorId }),
-      });
-      const orderData = await res.json() as {
-        orderId?: string; amount?: number; currency?: string; key?: string; error?: string;
-        prefill?: { name?: string; contact?: string };
-      };
-      if (!res.ok) throw new Error(orderData.error || "Failed to initiate payment.");
-
-      const planInfo = PLANS_LIST.find((p) => p.key === planKey);
-      const rzp = new (window as unknown as { Razorpay: new (opts: Record<string, unknown>) => { open(): void } }).Razorpay({
-        key:         orderData.key,
-        amount:      orderData.amount,
-        currency:    orderData.currency ?? "INR",
-        order_id:    orderData.orderId,
-        name:        "RF Health",
-        description: planInfo ? `${planInfo.name} Plan` : planKey,
-        image:       "/landing/logo-rf-health.webp",
-        handler: async (response: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
-          try {
-            const vRes = await fetch("/api/razorpay/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                razorpay_order_id:   response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature:  response.razorpay_signature,
-                doctorId,
-                plan: planKey,
-              }),
-            });
-            const vData = await vRes.json() as { success?: boolean };
-            if (vData.success) {
-              onSuccess();
-            } else {
-              setPayError("Payment verified but activation failed. Contact support@ppms.in.");
-            }
-          } catch {
-            setPayError("Network error during verification. Your payment may have been processed - contact support@ppms.in.");
-          } finally {
-            setBuying("");
-          }
-        },
-        prefill: orderData.prefill ?? {},
-        theme: { color: "#0D7A63" },
-        modal: { ondismiss: () => setBuying("") },
-      });
-      rzp.open();
-    } catch (e) {
-      setPayError(e instanceof Error ? e.message : "Payment initiation failed. Please try again.");
-      setBuying("");
-    }
+    const r = await payWithCashfree(planKey, doctorId);
+    setBuying("");
+    if (r.ok) onSuccess();
+    else setPayError(r.error);
   }
 
   return (
@@ -1170,7 +1117,7 @@ function PlansModal({
           <div className="flex items-start justify-between mb-6">
             <div>
               <h2 className="text-xl font-black" style={{ color: T.text }}>Choose your RF Health plan</h2>
-              <p className="text-sm mt-1" style={{ color: T.muted }}>Secure checkout via Razorpay · Cancel anytime.</p>
+              <p className="text-sm mt-1" style={{ color: T.muted }}>Secure checkout via Cashfree · Cancel anytime.</p>
             </div>
             <button onClick={onClose} className="p-1.5 rounded-xl hover:bg-gray-100 transition-colors" style={{ color: T.faint }}>
               <XCircle size={20} />
@@ -1185,7 +1132,13 @@ function PlansModal({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {PLANS_LIST.map((p) => (
+            {PLANS_LIST.map((plan) => {
+              // The first-month discount applies only before any payment was made;
+              // the server charges the full price after that, so show the same.
+              const p = isFirstPayment
+                ? plan
+                : { ...plan, discountedPrice: null, badge: plan.badge?.startsWith("75%") ? null : plan.badge };
+              return (
               <div key={p.key} className="relative rounded-2xl p-5 flex flex-col" style={{
                 border: p.highlight ? "1px solid rgba(13,122,99,.34)" : "1px solid rgba(15,41,38,.09)",
                 background: p.highlight ? "rgba(13,122,99,.08)" : "rgba(15,41,38,.03)",
@@ -1220,7 +1173,7 @@ function PlansModal({
                 </div>
                 {p.discountedPrice && (
                   <p className="text-[11px] mt-0.5" style={{ color: "#D97706" }}>
-                    First month only · then {p.price}{p.per}
+                    {p.key === "YEARLY" ? "First year only" : "First month only"} · then {p.price}{p.per}
                   </p>
                 )}
                 <p className="text-xs mt-0.5 mb-4" style={{ color: T.faint }}>{p.tagline}</p>
@@ -1244,13 +1197,14 @@ function PlansModal({
                     : `Subscribe: ${p.discountedPrice ?? p.price}`}
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs" style={{ color: T.faint }}>
             <span className="flex items-center gap-1.5">
               <ShieldCheck size={13} style={{ color: T.accent }} />
-              Payments secured by Razorpay · 256-bit SSL
+              Payments secured by Cashfree · 256-bit SSL
             </span>
             <button onClick={onActivateKey} className="font-semibold hover:underline" style={{ color: T.accent }}>
               Already have a license key? Activate here →

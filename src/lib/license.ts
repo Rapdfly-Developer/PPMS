@@ -128,7 +128,7 @@ export async function getLicenseForHospital(hospitalId: string): Promise<License
 
 export async function createTrialLicense(doctorId: string) {
   const trialEndsAt = new Date();
-  trialEndsAt.setDate(trialEndsAt.getDate() + 7);
+  trialEndsAt.setDate(trialEndsAt.getDate() + 30);
 
   const license = await prisma.tenantLicense.create({
     data: { doctorId, trialEndsAt },
@@ -145,7 +145,10 @@ export async function activateLicense(
   razorpaySignature: string,
 ) {
   const now = new Date();
-  const subscriptionEndsAt = new Date(now);
+  // Paying while days are left extends from the current end date, so no paid days are lost.
+  const current = await prisma.tenantLicense.findUnique({ where: { doctorId }, select: { subscriptionEndsAt: true } });
+  const base = current?.subscriptionEndsAt && current.subscriptionEndsAt > now ? current.subscriptionEndsAt : now;
+  const subscriptionEndsAt = new Date(base);
   if (plan === "YEARLY") {
     subscriptionEndsAt.setFullYear(subscriptionEndsAt.getFullYear() + 1);
   } else {

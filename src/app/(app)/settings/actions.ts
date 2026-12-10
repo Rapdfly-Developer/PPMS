@@ -94,11 +94,11 @@ export async function createHospitalWithUser(data: {
     });
 
     // No per-hospital license: the hospital is covered by the doctor's license.
-    // Ensure the doctor has one (7-day trial) if they don't yet.
+    // Ensure the doctor has one (30-day trial) if they don't yet.
     const hasLicense = await prisma.tenantLicense.findUnique({ where: { doctorId: doctor.id } });
     if (!hasLicense) {
       const trialEndsAt = new Date();
-      trialEndsAt.setDate(trialEndsAt.getDate() + 7);
+      trialEndsAt.setDate(trialEndsAt.getDate() + 30);
       await prisma.tenantLicense.create({ data: { doctorId: doctor.id, trialEndsAt } });
     }
 
@@ -661,6 +661,11 @@ export type LicenseFullData = {
   razorpayPaymentId: string | null;
   isActive: boolean;
   isFirstPayment: boolean;
+  autopayStatus: string | null;
+  autopayPlan: string | null;
+  autopayNextChargeAt: string | null;
+  lastPaymentAmount: number | null; // rupees actually paid, from the latest PAYMENT history row
+  lastPaymentAt: string | null;
   events: {
     id: string;
     date: string;
@@ -714,6 +719,8 @@ export async function getLicenseFullDetails(): Promise<LicenseFullData | null> {
     take: 100,
   });
 
+  const lastPayment = events.find((e) => e.action === "PAYMENT" && e.status === "SUCCESS");
+
   return {
     doctorId: doctor.id,
     doctorName: doctor.name,
@@ -735,7 +742,12 @@ export async function getLicenseFullDetails(): Promise<LicenseFullData | null> {
     razorpayOrderId: lic?.razorpayOrderId ?? null,
     razorpayPaymentId: lic?.razorpayPaymentId ?? null,
     isActive: lic?.isActive ?? false,
-    isFirstPayment: !lic?.subscriptionStartsAt || lic?.paymentStatus !== "PAID",
+    isFirstPayment: !lic?.razorpayPaymentId,
+    autopayStatus: lic?.autopayStatus ?? null,
+    autopayPlan: lic?.autopayPlan ?? null,
+    autopayNextChargeAt: lic?.autopayNextChargeAt?.toISOString() ?? null,
+    lastPaymentAmount: lastPayment ? Number((lastPayment.detail ?? "").match(/Paid ₹([\d,.]+)/)?.[1]?.replace(/,/g, "") ?? NaN) || null : null,
+    lastPaymentAt: lastPayment?.createdAt.toISOString() ?? null,
     events: events.map((e) => ({
       id: e.id,
       date: e.createdAt.toISOString(),

@@ -69,7 +69,7 @@ export const PERMISSION_GROUPS: {
       { key: "emr.edit",   label: "Edit EMR (Full)",    description: "Edit all sections of the EMR; overrides section-level restrictions" },
       { key: "emr.print",  label: "Print / Export EMR", description: "Generate and download prescription and summary PDFs" },
       { key: "emr.copilot.view", label: "AI Copilot",  description: "Access the AI clinical copilot tab in the EMR" },
-      { key: "emr.chatbot.view", label: "Vili Chat",     description: "Ask the AI chatbot medical questions and questions about the open patient's record" },
+      { key: "emr.chatbot.view", label: "Vili Chat",   description: "Ask Vili Chat medical questions and questions about the open patient's record" },
     ],
   },
 
@@ -185,44 +185,6 @@ export const PERMISSION_GROUPS: {
     permissions: [
       { key: "followups.view", label: "View Follow-ups", description: "See the follow-up worklist and upcoming recall appointments" },
       { key: "followups.edit", label: "Edit Follow-ups", description: "Update follow-up status, schedule and notes" },
-    ],
-  },
-
-  // ── Counselling ───────────────────────────────────────────────────────────
-  {
-    category: "Counselling",
-    permissions: [
-      { key: "counselling.view",     label: "View Counselling",          description: "See patients scheduled for surgery and their counselling status" },
-      { key: "counselling.edit",     label: "Fill Counselling",          description: "Fill implant, tentative date, payment type, estimate and advance" },
-      { key: "counselling.reports",  label: "Upload Reports",            description: "Upload investigation reports from the counselling screen" },
-      { key: "counselling.fit",      label: "Mark Proceed for Surgery", description: "Mark the patient eligible once the doctor has seen and approved the reports (moves them to Partial), or mark date not confirmed" },
-      { key: "counselling.addInvestigations", label: "Add Investigations", description: "Order more investigations from the counselling screen (in view of)" },
-      { key: "counselling.eligible", label: "Mark Proceed for Surgery", description: "Complete counselling and book the pre-op appointment" },
-    ],
-  },
-
-  // ── IPD ───────────────────────────────────────────────────────────────────
-  {
-    category: "IPD",
-    permissions: [
-      { key: "ipd.view",      label: "View IPD",             description: "See admitted patients and open the patient file" },
-      { key: "ipd.admit",     label: "Admit Patient",        description: "Use the Admit tab in the EMR Patient Disposition card" },
-      { key: "ipd.edit",      label: "Fill Patient File",    description: "Fill, freeze and attach photos to the patient file forms; ward, floor and file no." },
-      { key: "ipd.shiftOt",   label: "Shift to OT",          description: "Shift the file to OT once every form is frozen" },
-      { key: "ipd.discharge", label: "Discharge",            description: "Sign the discharge summary with OTP and discharge the patient" },
-    ],
-  },
-
-  // ── OT ────────────────────────────────────────────────────────────────────
-  {
-    category: "OT",
-    permissions: [
-      { key: "ot.view",      label: "View OT",              description: "See the OT schedule (Today, Upcoming, Overall) and open the OT file" },
-      { key: "ot.arrange",   label: "Arrange OT Order",     description: "Set which patient goes first, second, third in Today and Upcoming" },
-      { key: "ot.verify",    label: "Verify Forms in OT",   description: "Verify and freeze each form again in OT and give the final confirmation" },
-      { key: "ot.operate",   label: "Run the Operation",    description: "Begin operation, anaesthesia administered, end operation, abort, and record the status" },
-      { key: "ot.notes",     label: "Complete OT Notes",    description: "Complete the OT notes, post-op notes and discharge summary from OT" },
-      { key: "ot.shiftWard", label: "Shift to Ward",        description: "Shift the file back to the IPD ward after the operation" },
     ],
   },
 

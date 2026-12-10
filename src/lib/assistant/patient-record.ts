@@ -1,5 +1,5 @@
 /**
- * Builds the patient record the AI Chat may read, with the patient's identity
+ * Builds the patient record the Vili Chat may read, with the patient's identity
  * removed. Name, phone, Aadhaar, address, date of birth, UHID / UDID, and
  * doctor and hospital names are never selected. Free text is passed through
  * a scrubber as well, since notes can repeat the name or a phone number.

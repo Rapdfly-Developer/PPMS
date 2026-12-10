@@ -1,5 +1,5 @@
 /**
- * AI Chat model access.
+ * Vili Chat model access.
  *
  * Two OpenAI-compatible providers behind one call: the primary answers, and
  * the other takes over when the primary is rate limited, fails or has no key.
@@ -7,9 +7,9 @@
  * plugin later without changes.
  *
  * Environment:
- *   GROQ_API_KEY, GEMINI_API_KEY   one or both
- *   GROQ_MODEL, GEMINI_MODEL       optional model overrides
- *   ASSISTANT_PRIMARY              "groq" (default) or "gemini"
+ *   VILI_CHAT_GROQ_API_KEY, VILI_CHAT_GEMINI_API_KEY   one or both
+ *   VILI_CHAT_GROQ_MODEL, VILI_CHAT_GEMINI_MODEL       optional model overrides
+ *   VILI_CHAT_PRIMARY              "groq" (default) or "gemini"
  */
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -35,23 +35,23 @@ export class AssistantError extends Error {
 const REQUEST_TIMEOUT_MS = 90_000;
 
 function configuredProviders(): Provider[] {
-  const groq: Provider | null = process.env.GROQ_API_KEY
+  const groq: Provider | null = process.env.VILI_CHAT_GROQ_API_KEY
     ? {
         name: "groq",
         url: "https://api.groq.com/openai/v1/chat/completions",
-        apiKey: process.env.GROQ_API_KEY,
-        model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+        apiKey: process.env.VILI_CHAT_GROQ_API_KEY,
+        model: process.env.VILI_CHAT_GROQ_MODEL || "openai/gpt-oss-120b",
       }
     : null;
-  const gemini: Provider | null = process.env.GEMINI_API_KEY
+  const gemini: Provider | null = process.env.VILI_CHAT_GEMINI_API_KEY
     ? {
         name: "gemini",
         url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        apiKey: process.env.GEMINI_API_KEY,
-        model: process.env.GEMINI_MODEL || "gemini-3.6-flash",
+        apiKey: process.env.VILI_CHAT_GEMINI_API_KEY,
+        model: process.env.VILI_CHAT_GEMINI_MODEL || "gemini-3.6-flash",
       }
     : null;
-  const order = process.env.ASSISTANT_PRIMARY === "gemini" ? [gemini, groq] : [groq, gemini];
+  const order = process.env.VILI_CHAT_PRIMARY === "gemini" ? [gemini, groq] : [groq, gemini];
   return order.filter((p): p is Provider => p !== null);
 }
 
@@ -115,6 +115,7 @@ export async function* streamChat(opts: {
     throw new AssistantError("not_configured", "No AI provider key is configured.");
   }
 
+  const failures: string[] = [];
   for (const provider of providers) {
     let produced = false;
     try {
@@ -149,6 +150,7 @@ export async function* streamChat(opts: {
       if (!res.ok || !res.body) {
         const detail = (await res.text().catch(() => "")).slice(0, 300);
         console.error(`[assistant] ${provider.name} answered ${res.status}; trying the next provider. ${detail}`);
+        failures.push(`${provider.name} ${res.status}`);
         continue;
       }
       for await (const event of readStream(res.body, !!opts.tool)) {
@@ -160,12 +162,14 @@ export async function* streamChat(opts: {
       }
       if (produced) return;
       console.error(`[assistant] ${provider.name} returned an empty answer; trying the next provider`);
+      failures.push(`${provider.name} empty`);
     } catch (err) {
       // Once part of an answer is out, a second provider would repeat it.
       if (produced) throw err;
       console.error(`[assistant] ${provider.name} failed; trying the next provider`, err);
+      failures.push(`${provider.name} ${err instanceof Error ? err.name : "error"}`);
     }
   }
 
-  throw new AssistantError("unavailable", "No AI provider could answer.");
+  throw new AssistantError("unavailable", failures.join(", "));
 }

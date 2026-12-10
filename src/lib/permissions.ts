@@ -78,7 +78,7 @@ export const P = {
   // EMR — AI Clinical Copilot
   EMR_COPILOT_VIEW:        "emr.copilot.view",
 
-  // EMR: AI Chat (in-built chatbot)
+  // EMR: Vili Chat (in-built chatbot)
   EMR_CHATBOT_VIEW:        "emr.chatbot.view",
 
   // EMR — Lab Reports / Investigation Results
@@ -108,29 +108,6 @@ export const P = {
   // Follow-ups
   FOLLOWUPS_VIEW:          "followups.view",
   FOLLOWUPS_EDIT:          "followups.edit",
-
-  // Counselling (surgery)
-  COUNSELLING_VIEW:        "counselling.view",
-  COUNSELLING_EDIT:        "counselling.edit",
-  COUNSELLING_FIT:         "counselling.fit",
-  COUNSELLING_ELIGIBLE:    "counselling.eligible",
-  COUNSELLING_REPORTS:     "counselling.reports",
-  COUNSELLING_ADD_INV:     "counselling.addInvestigations",
-
-  // IPD (in-patient)
-  IPD_VIEW:                "ipd.view",
-  IPD_ADMIT:               "ipd.admit",
-  IPD_EDIT:                "ipd.edit",
-  IPD_SHIFT_OT:            "ipd.shiftOt",
-  IPD_DISCHARGE:           "ipd.discharge",
-
-  // OT schedule
-  OT_VIEW:                 "ot.view",
-  OT_ARRANGE:              "ot.arrange",
-  OT_VERIFY:               "ot.verify",
-  OT_OPERATE:              "ot.operate",
-  OT_NOTES:                "ot.notes",
-  OT_SHIFT_WARD:           "ot.shiftWard",
 
   // Settings — Plugins & Hospital
   PLUGINS_MANAGE:          "plugins.manage",

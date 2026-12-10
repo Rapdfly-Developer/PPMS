@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { NextResponse } from "next/server";
 import { roleHome } from "@/lib/rbac";
+import { MARKETING_SITE_ORIGIN, isAndroidWebView, marketingSitePath } from "@/lib/marketing-site";
 
 // ── External plugin CORS ──────────────────────────────────────────────────
 // One entry per registered external plugin — add a line when a new external
@@ -59,6 +60,22 @@ export default auth((req) => {
     subdomain = parts[0];
   }
   const isStaticFile = /\.(?:jpg|jpeg|png|gif|svg|ico|webp|avif|woff2?|ttf|otf|css|js|json|txt|xml)$/i.test(pathname);
+
+  // ── Marketing website on the main domain ───────────────────────────────────
+  // ppmsai.com/www serve the separate "ppms-website" project for a few paths
+  // (see src/lib/marketing-site.ts). Clinic subdomains are left alone. Vercel
+  // preview hosts are included so the routing can be checked before release.
+  const isMainHost = !subdomain || subdomain === "www" || subdomain === "ppmsai" || host.endsWith(".vercel.app");
+  if (isMainHost && (req.method === "GET" || req.method === "HEAD")) {
+    const sitePath = marketingSitePath(pathname, {
+      isLoggedIn,
+      isAndroidApp: isAndroidWebView(req.headers.get("user-agent")),
+    });
+    if (sitePath) {
+      return NextResponse.rewrite(new URL(sitePath + req.nextUrl.search, MARKETING_SITE_ORIGIN));
+    }
+  }
+  // ──────────────────────────────────────────────────────────────────────────
   if (subdomain && subdomain !== "www" && subdomain !== "ppmsai" && !pathname.startsWith("/sub/") && !isStaticFile) {
     const url = req.nextUrl.clone();
     url.pathname = `/sub/${subdomain}${pathname}`;
@@ -79,11 +96,13 @@ export default auth((req) => {
   const isSetupApi         = pathname.startsWith("/api/setup");
   const isCronApi          = pathname.startsWith("/api/cron");
   // Server-to-server and public endpoints that authenticate themselves (cron
-  // secret, Razorpay signature) or are meant for anonymous visitors (landing
+  // secret, Cashfree signature) or are meant for anonymous visitors (landing
   // demo form, DPDP grievance contact). Redirecting them to /login meant the
   // nightly jobs, payment webhooks and demo form never reached their handlers.
   const isSelfAuthedApi    = isCronApi
-    || pathname === "/api/razorpay/webhook"
+    || pathname === "/api/cashfree/webhook"
+    || pathname === "/api/cashfree/subscription-webhook"
+    || pathname === "/api/cashfree/subscription/return"
     || pathname === "/api/demo-request"
     || pathname === "/api/grievance-contact";
 
@@ -111,5 +130,5 @@ export const config = {
   // `v2` is the standalone marketing site served statically from public/v2 —
   // it must stay publicly reachable, like the landing/ assets. `splash/` is the
   // app-launch animation, shown before anyone has signed in.
-  matcher: ["/((?!api/auth|api/upload|api/uploads|_next/static|_next/image|favicon.ico|landing/|splash/|v2).*)"],
+  matcher: ["/((?!api/auth|api/upload|api/uploads|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|llms.txt|landing/|splash/|v2).*)"],
 };

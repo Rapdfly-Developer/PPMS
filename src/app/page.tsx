@@ -69,7 +69,26 @@ const JSON_LD = {
   "@context": "https://schema.org",
   "@graph": [
     {
+      "@type": "Organization",
+      "@id": "https://ppmsai.com/#org",
+      name: "RAPDFLY PRIVATE LIMITED",
+      alternateName: "RF Health",
+      url: "https://ppmsai.com",
+      logo: "https://ppmsai.com/landing/logo-ppms-new.png",
+      address: { "@type": "PostalAddress", addressLocality: "Bangalore", addressRegion: "Karnataka", addressCountry: "IN" },
+      areaServed: { "@type": "Country", name: "India" },
+    },
+    {
+      "@type": "WebSite",
+      url: "https://ppmsai.com",
+      name: "RF Health",
+      inLanguage: "en-IN",
+      publisher: { "@id": "https://ppmsai.com/#org" },
+    },
+    {
       "@type": "SoftwareApplication",
+      areaServed: { "@type": "Country", name: "India" },
+      inLanguage: "en-IN",
       name: "RF Health",
       applicationCategory: "HealthApplication",
       operatingSystem: "Web",
@@ -112,8 +131,8 @@ const JSON_LD = {
           a: "Records can be imported from spreadsheets or an existing system during onboarding. Paper records can be attached to a patient as a scanned document, and the text is extracted so it becomes searchable.",
         },
         {
-          q: "Is the 7-day free trial limited in any way?",
-          a: "The trial gives full access to the platform for 7 days. No card is required and nothing is charged when the trial ends; you choose whether to continue.",
+          q: "Is the 30-day free trial limited in any way?",
+          a: "The trial gives full access to the platform for 30 days. No card is required and nothing is charged when the trial ends; you choose whether to continue.",
         },
         {
           q: "Who can see a patient's record?",

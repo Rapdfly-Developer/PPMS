@@ -70,7 +70,16 @@ export function EmrBannerNavButtons({
             className="flex items-center gap-1.5 text-caption font-semibold px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 active:bg-white/25 text-white/80 border border-white/15 transition-colors"
           >
             <Sparkles size={12} />
-            Co-pilot Assistance
+            Vili Guidance
+          </button>
+        )}
+        {canUseChat && (
+          <button
+            onClick={() => setChatOpen(true)}
+            className="flex items-center gap-1.5 text-caption font-semibold px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 active:bg-white/25 text-white/80 border border-white/15 transition-colors"
+          >
+            <MessageCircle size={12} />
+            Vili Chat
           </button>
         )}
         {canUseChat && (

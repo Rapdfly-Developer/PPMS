@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { getLicenseFullDetails, type LicenseFullData } from "./actions";
 import { activateLicenseKey, reactivateLicense, verifyLicense } from "@/app/license/actions";
+import { payWithCashfree, startCashfreeAutopay } from "@/lib/cashfree-client";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -38,8 +39,10 @@ function maskId(mid: string | null) {
 const PLAN_CONFIG: Record<string, { name: string; tag: string; price: string; billingCycle: string }> = {
   MONTHLY:    { name: "Professional", tag: "Clinics & Groups",   price: "₹2,999", billingCycle: "Monthly" },
   ENTERPRISE: { name: "Enterprise",   tag: "Hospitals & Chains", price: "₹1,299", billingCycle: "Monthly" },
-  YEARLY:     { name: "Professional", tag: "Annual Plan",        price: "₹24,999", billingCycle: "Annual"  },
+  YEARLY:     { name: "Professional", tag: "Annual Plan",        price: "₹9,999",  billingCycle: "Annual"  },
 };
+
+const per = (plan: string | null) => (plan === "YEARLY" ? "year" : "month");
 
 const PLAN_FEATURE_MAP: Record<string, string[]> = {
   MONTHLY: [
@@ -115,7 +118,7 @@ function StatusBanner({ data }: { data: LicenseFullData }) {
   const { status, remainingDays } = data;
   const expired = status === "SUBSCRIPTION_EXPIRED" || status === "TRIAL_EXPIRED";
   const urgent  = !expired && remainingDays <= 7 && remainingDays > 0;
-  const warning = !expired && !urgent && remainingDays <= 30 && remainingDays > 0;
+  const warning = !expired && !urgent && status !== "TRIAL_ACTIVE" && remainingDays <= 30 && remainingDays > 0;
   const trial   = status === "TRIAL_ACTIVE";
   const active  = status === "SUBSCRIBED";
   const none    = status === "NO_LICENSE";
@@ -139,7 +142,7 @@ function StatusBanner({ data }: { data: LicenseFullData }) {
         </p>
         <p className="text-xs text-red-700 mt-0.5">
           {status === "TRIAL_EXPIRED"
-            ? `Your 7-day trial ended on ${fmt(data.trialEndsAt)}. Activate a paid license to restore full access.`
+            ? `Your 30-day trial ended on ${fmt(data.trialEndsAt)}. Activate a paid license to restore full access.`
             : `Your subscription expired on ${fmt(data.subscriptionEndsAt)}. Renew now to restore access.`}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -163,7 +166,7 @@ function StatusBanner({ data }: { data: LicenseFullData }) {
       <div>
         <p className="text-sm font-semibold text-red-800">Grace Period Warning, {remainingDays} day{remainingDays !== 1 ? "s" : ""} left</p>
         <p className="text-xs text-red-700 mt-0.5">
-          Your license expires on {fmt(data.subscriptionEndsAt)}. Renew immediately to avoid service interruption.
+          Your license expires on {fmt(data.subscriptionEndsAt ?? data.trialEndsAt)}. Renew immediately to avoid service interruption.
         </p>
       </div>
     </div>
@@ -175,7 +178,7 @@ function StatusBanner({ data }: { data: LicenseFullData }) {
       <div>
         <p className="text-sm font-semibold text-amber-800">Renewal Reminder, {remainingDays} days left</p>
         <p className="text-xs text-amber-700 mt-0.5">
-          Your license expires on {fmt(data.subscriptionEndsAt)}. Consider renewing soon to avoid interruption.
+          Your license expires on {fmt(data.subscriptionEndsAt ?? data.trialEndsAt)}. Consider renewing soon to avoid interruption.
         </p>
       </div>
     </div>
@@ -224,11 +227,12 @@ const FEATURES = [
   { label: "Custom Role Permissions",    trial: false },
 ];
 
-function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange: (t: LicTab) => void }) {
+function OverviewTab({ data, onTabChange, onRefresh }: { data: LicenseFullData; onTabChange: (t: LicTab) => void; onRefresh: () => void }) {
   const [showManage, setShowManage] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelStep, setCancelStep] = useState<"idle" | "confirm">("idle");
   const [cancelDone, setCancelDone] = useState(false);
+  const [cancelError, setCancelError] = useState("");
 
   const licensed = data.status === "SUBSCRIBED";
   const trial    = data.status === "TRIAL_ACTIVE";
@@ -236,11 +240,21 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
   const planCfg  = data.plan ? PLAN_CONFIG[data.plan] : null;
   const planFeatures = data.plan ? (PLAN_FEATURE_MAP[data.plan] ?? []) : [];
 
+  // Cancels the Cashfree auto-pay mandate, so no further debits happen.
   async function handleCancel() {
     setCancelling(true);
+    setCancelError("");
     try {
-      const res = await fetch("/api/license/cancel", { method: "POST" });
-      if (res.ok) { setCancelDone(true); setShowManage(false); }
+      const res = await fetch("/api/cashfree/subscription/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ doctorId: data.doctorId }),
+      });
+      const v = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
+      if (v.success) { setCancelDone(true); setShowManage(false); onRefresh(); }
+      else setCancelError(v.error ?? "Could not cancel auto-pay.");
+    } catch {
+      setCancelError("Could not cancel auto-pay. Please try again.");
     } finally { setCancelling(false); setCancelStep("idle"); }
   }
 
@@ -262,7 +276,7 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
                 <p className="text-caption text-[var(--color-ink-400)]">{planCfg.tag}</p>
                 <div className="flex items-end gap-1 mt-2">
                   <span className="text-3xl font-bold text-[var(--color-ink-900)]">{planCfg.price}</span>
-                  <span className="text-sm text-[var(--color-ink-400)] mb-1">/ month</span>
+                  <span className="text-sm text-[var(--color-ink-400)] mb-1">/ {per(data.plan)}</span>
                 </div>
               </div>
               <ShieldCheck size={36} className="text-emerald-500 shrink-0 mt-1 opacity-60" />
@@ -276,7 +290,7 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
               </div>
               <div className="hidden sm:block w-px bg-[var(--color-border)]" />
               <div>
-                <p className="text-caption font-semibold uppercase tracking-wider text-[var(--color-ink-400)]">Next Renewal</p>
+                <p className="text-caption font-semibold uppercase tracking-wider text-[var(--color-ink-400)]">{data.autopayStatus === "ACTIVE" ? "Next Renewal" : "Plan Ends"}</p>
                 <p className="text-sm font-semibold text-[var(--color-ink-800)] mt-0.5">{fmt(data.subscriptionEndsAt)}</p>
               </div>
               <div className="hidden sm:block w-px bg-[var(--color-border)]" />
@@ -304,14 +318,18 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
 
         {cancelDone && (
           <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
-            <AlertTriangle size={14} /> Cancellation requested. Access continues until {fmt(data.subscriptionEndsAt)}.
+            <AlertTriangle size={14} /> Auto-pay cancelled. Access continues until {fmt(data.subscriptionEndsAt)}.
           </div>
         )}
 
         {data.remainingDays <= 7 && (
           <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200">
             <Clock size={15} className="text-amber-600 shrink-0" />
-            <p className="text-sm text-amber-800"><strong>{data.remainingDays} days</strong> until renewal; your subscription will auto-renew on {fmt(data.subscriptionEndsAt)}.</p>
+            <p className="text-sm text-amber-800">
+              {data.autopayStatus === "ACTIVE"
+                ? <><strong>{data.remainingDays} days</strong> until renewal; auto-pay will renew your subscription around {fmt(data.subscriptionEndsAt)}.</>
+                : <><strong>{data.remainingDays} days</strong> left; your plan ends on {fmt(data.subscriptionEndsAt)}. Renew from the Plans tab to keep access.</>}
+            </p>
           </div>
         )}
 
@@ -341,11 +359,11 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
             <div className="px-5 py-4 grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <p className="text-caption font-semibold uppercase tracking-wider text-[var(--color-ink-400)]">Amount</p>
-                <p className="text-sm font-bold text-[var(--color-ink-900)] mt-1">{planCfg.price}</p>
+                <p className="text-sm font-bold text-[var(--color-ink-900)] mt-1">{data.lastPaymentAmount != null ? `₹${data.lastPaymentAmount.toLocaleString("en-IN")}` : "-"}</p>
               </div>
               <div>
                 <p className="text-caption font-semibold uppercase tracking-wider text-[var(--color-ink-400)]">Date</p>
-                <p className="text-sm font-semibold text-[var(--color-ink-800)] mt-1">{fmt(data.subscriptionStartsAt)}</p>
+                <p className="text-sm font-semibold text-[var(--color-ink-800)] mt-1">{fmt(data.lastPaymentAt ?? data.subscriptionStartsAt)}</p>
               </div>
               <div>
                 <p className="text-caption font-semibold uppercase tracking-wider text-[var(--color-ink-400)]">Status</p>
@@ -359,7 +377,7 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
               </div>
             </div>
             <div className="px-5 pb-4 flex items-center gap-3 text-caption text-[var(--color-ink-400)]">
-              <span>Method: Razorpay</span>
+              <span>Method: Cashfree</span>
               <span>·</span>
               <span>Cycle: {planCfg.billingCycle}</span>
             </div>
@@ -380,26 +398,31 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
                 <div className="flex items-center justify-between p-4 rounded-xl bg-[var(--color-primary-50)] border border-[var(--color-primary-100)]">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-400)]">{planCfg.name}</p>
-                    <p className="text-lg font-bold text-[var(--color-ink-900)]">{planCfg.price}<span className="text-sm font-normal text-[var(--color-ink-400)]"> / month</span></p>
+                    <p className="text-lg font-bold text-[var(--color-ink-900)]">{planCfg.price}<span className="text-sm font-normal text-[var(--color-ink-400)]"> / {per(data.plan)}</span></p>
                   </div>
                   <span className="inline-flex items-center gap-1 text-caption font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                     <span className="w-1.5 h-1.5 rounded-full bg-white" /> ACTIVE
                   </span>
                 </div>
 
-                {cancelStep === "idle" ? (
+                {cancelError && <p className="text-xs text-red-600">{cancelError}</p>}
+                {data.autopayStatus !== "ACTIVE" ? (
+                  <p className="text-xs text-[var(--color-ink-600)] leading-relaxed">
+                    Automatic renewal is not on for this plan. It ends on <strong>{fmt(data.subscriptionEndsAt)}</strong>. To keep access, renew from the Plans tab.
+                  </p>
+                ) : cancelStep === "idle" ? (
                   <button
                     onClick={() => setCancelStep("confirm")}
                     className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-red-200 text-red-600 text-sm font-semibold hover:bg-red-50 transition-colors"
                   >
-                    <XIcon size={14} /> Cancel Subscription
+                    <XIcon size={14} /> Cancel Auto-pay
                   </button>
                 ) : (
                   <div className="space-y-3">
                     <div className="p-4 rounded-xl bg-red-50 border border-red-200">
-                      <p className="text-sm font-semibold text-red-800">Cancel subscription?</p>
+                      <p className="text-sm font-semibold text-red-800">Cancel auto-pay?</p>
                       <p className="text-xs text-red-700 mt-1">
-                        Your {planCfg.name} plan will remain active until <strong>{fmt(data.subscriptionEndsAt)}</strong>. Access will not be removed immediately.
+                        Auto-pay will stop. Your {planCfg.name} plan stays active until <strong>{fmt(data.subscriptionEndsAt)}</strong> and will not renew after that.
                       </p>
                     </div>
                     <div className="flex gap-2">
@@ -407,7 +430,7 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
                         onClick={() => setCancelStep("idle")}
                         className="flex-1 py-2.5 rounded-xl border border-[var(--color-border)] text-xs font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-surface-sunken)] transition-colors"
                       >
-                        Keep Subscription
+                        Keep Auto-pay
                       </button>
                       <button
                         onClick={handleCancel}
@@ -415,7 +438,7 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
                         className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-60 transition-colors flex items-center justify-center gap-1"
                       >
                         {cancelling ? <Loader2 size={12} className="animate-spin" /> : null}
-                        Cancel Subscription
+                        Cancel Auto-pay
                       </button>
                     </div>
                   </div>
@@ -494,7 +517,7 @@ function OverviewTab({ data, onTabChange }: { data: LicenseFullData; onTabChange
             {expired ? "Restore access now" : "Upgrade to Professional"}
           </p>
           <p className="text-xs text-[var(--color-primary-600)] mt-0.5">
-            Starting at ₹1,299 / month, pay securely via Razorpay.
+            Starting at ₹1,299 / month, pay securely via Cashfree.
           </p>
         </div>
         <button
@@ -654,7 +677,7 @@ function ActivateTab({ data, onRefresh }: { data: LicenseFullData; onRefresh: ()
         <SCard title="Current License" icon={Package}>
           <div className="mb-3"><Pill status={data.status} /></div>
           <InfoRow label="License Key"      value={data.licenseKeyMasked} mono />
-          <InfoRow label="Plan"             value={data.plan === "YEARLY" ? "Annual (12 months)" : data.plan === "MONTHLY" ? "Monthly" : "Free Trial"} />
+          <InfoRow label="Plan"             value={data.status === "SUBSCRIBED" && data.plan ? (data.plan === "YEARLY" ? "Annual (12 months)" : `${PLAN_CONFIG[data.plan]?.name ?? data.plan} (Monthly)`) : "Free Trial"} />
           <InfoRow label="Activated"        value={fmt(data.subscriptionStartsAt)} />
           <InfoRow label="Expires"          value={fmt(data.subscriptionEndsAt ?? data.trialEndsAt)} />
           <InfoRow label="Days Remaining"   value={`${data.remainingDays} days`} />
@@ -693,7 +716,7 @@ interface PlanTier {
 const FIRST_MONTH_DISCOUNTS: Record<string, { firstPrice: string; regularPrice: string; firstLabel: string }> = {
   MONTHLY:    { firstPrice: "₹750",  regularPrice: "₹2,999/month",  firstLabel: "first month" },
   ENTERPRISE: { firstPrice: "₹325",  regularPrice: "₹1,299/month",  firstLabel: "first month" },
-  YEARLY:     { firstPrice: "₹6,250", regularPrice: "₹24,999/year", firstLabel: "first year"  },
+  YEARLY:     { firstPrice: "₹2,499.75", regularPrice: "₹9,999/year", firstLabel: "first year"  },
 };
 
 const PLAN_TIERS: PlanTier[] = [
@@ -702,7 +725,7 @@ const PLAN_TIERS: PlanTier[] = [
     name: "Starter",
     tag: "Individual Doctors",
     price: "Free",
-    priceSub: "7-Day Trial",
+    priceSub: "30-Day Trial",
     features: [
       { label: "Patient Records (EMR)",     included: true  },
       { label: "Appointments",              included: true  },
@@ -776,6 +799,7 @@ const PLAN_TIERS: PlanTier[] = [
 
 function PlansTab({ data, onRefresh, onTabChange }: { data: LicenseFullData; onRefresh: () => void; onTabChange: (t: LicTab) => void }) {
   const [paying, setPaying]     = useState(false);
+  const [autopay, setAutopay]   = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [payOk, setPayOk]       = useState(false);
   const [paidPlanKey, setPaidPlanKey] = useState<string | null>(null);
@@ -793,77 +817,37 @@ function PlansTab({ data, onRefresh, onTabChange }: { data: LicenseFullData; onR
   async function handleRazorpay(planKey: string, description: string) {
     setPayError(null);
     setPaying(true);
-    try {
-      if (!document.querySelector('script[src*="checkout.razorpay.com"]')) {
-        await new Promise<void>((resolve, reject) => {
-          const s = document.createElement("script");
-          s.src = "https://checkout.razorpay.com/v1/checkout.js";
-          s.onload = () => resolve();
-          s.onerror = () => reject(new Error("Failed to load Razorpay"));
-          document.body.appendChild(s);
-        });
-      }
+    void description;
+    const doctorId = data.doctorId;
+    if (!doctorId) { setPayError("Doctor ID not found. Please refresh."); setPaying(false); return; }
 
-      const doctorId = data.doctorId;
-      if (!doctorId) { setPayError("Doctor ID not found. Please refresh."); setPaying(false); return; }
-
-      const res = await fetch("/api/razorpay/create-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: planKey, doctorId }),
-      });
-      if (!res.ok) { const e = await res.json(); setPayError(e.error ?? "Order creation failed."); setPaying(false); return; }
-
-      const { orderId, amount, currency, key, prefill } = await res.json();
-
-      const rzp = new (window as unknown as { Razorpay: new (o: Record<string, unknown>) => { open(): void } }).Razorpay({
-        key,
-        amount,
-        currency,
-        order_id: orderId,
-        name: "PPMS Subscription",
-        description,
-        prefill: { name: prefill?.name ?? "", contact: prefill?.contact ?? "" },
-        theme: { color: "#0D7A63" },
-        modal: { ondismiss: () => setPaying(false) },
-        handler: async (response: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
-          try {
-            const vRes = await fetch("/api/razorpay/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                razorpay_order_id:   response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature:  response.razorpay_signature,
-                doctorId,
-                plan: planKey,
-              }),
-            });
-            if (!vRes.ok) { const e = await vRes.json(); setPayError(e.error ?? "Payment verification failed."); }
-            else {
-              setPayOk(true);
-              setPaidPlanKey(planKey);
-              setPaidPaymentId(response.razorpay_payment_id);
-              setPaidOrderId(response.razorpay_order_id);
-              setPaidStartDate(new Date().toISOString());
-              onRefresh();
-            }
-          } catch { setPayError("Verification error. Contact support."); }
-          finally { setPaying(false); }
-        },
-      });
-      rzp.open();
-    } catch (e) {
-      setPayError(e instanceof Error ? e.message : "Something went wrong.");
-      setPaying(false);
+    // Monthly auto-pay: hands over to Cashfree's approval page (this window
+    // navigates away on success, so "Processing" simply stays until it does).
+    if (autopay && planKey !== "YEARLY") {
+      const err = await startCashfreeAutopay(planKey, doctorId);
+      if (err) { setPayError(err); setPaying(false); }
+      return;
     }
+
+    const r = await payWithCashfree(planKey, doctorId);
+    if (r.ok) {
+      setPayOk(true);
+      setPaidPlanKey(planKey);
+      setPaidPaymentId(r.paymentId ?? r.orderId);
+      setPaidOrderId(r.orderId);
+      setPaidStartDate(new Date().toISOString());
+      onRefresh();
+    } else {
+      setPayError(r.error);
+    }
+    setPaying(false);
   }
 
   return (
     <div className="space-y-5">
       <div>
         <p className="text-sm font-semibold text-[var(--color-ink-800)]">Subscription Plans</p>
-        <p className="text-xs text-[var(--color-ink-500)] mt-0.5">Choose the plan that fits your practice. Pay securely via Razorpay.</p>
+        <p className="text-xs text-[var(--color-ink-500)] mt-0.5">Choose the plan that fits your practice. Pay securely via Cashfree.</p>
       </div>
 
       {payOk && paidPlanKey && (() => {
@@ -962,6 +946,24 @@ function PlansTab({ data, onRefresh, onTabChange }: { data: LicenseFullData; onR
             </button>
           </div>
         </div>
+      )}
+
+      {data.autopayStatus !== "ACTIVE" && (
+        <label className="flex items-start gap-3 rounded-xl border border-[var(--color-border)] bg-white px-4 py-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={autopay}
+            onChange={(e) => setAutopay(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-[var(--color-primary-600)]"
+          />
+          <span className="text-xs text-[var(--color-ink-700)]">
+            <span className="font-semibold">Auto-pay every month</span> (Professional and Enterprise).
+            {data.isFirstPayment
+              ? " The first month is charged at the discounted price; every month after that is charged at the regular price."
+              : " Charged at the regular price every month."}
+            {" "}You approve it once with UPI or card and can cancel any time from this page.
+          </span>
+        </label>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1063,7 +1065,7 @@ function PlansTab({ data, onRefresh, onTabChange }: { data: LicenseFullData; onR
                   </a>
                 ) : (
                   <div className="w-full py-2.5 rounded-xl text-center text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200 opacity-50 cursor-not-allowed pointer-events-none">
-                    {data.status === "SUBSCRIBED" ? "Not Available" : "Trial Active"}
+                    {data.status === "TRIAL_ACTIVE" ? "Trial Active" : data.status === "TRIAL_EXPIRED" ? "Trial Expired" : "Not Available"}
                   </div>
                 )}
               </div>
@@ -1074,7 +1076,7 @@ function PlansTab({ data, onRefresh, onTabChange }: { data: LicenseFullData; onR
 
       <div className="flex items-center justify-center gap-2 text-caption text-[var(--color-ink-400)]">
         <ShieldCheck size={12} className="text-emerald-500" />
-        Payments secured by Razorpay · 256-bit SSL encryption
+        Payments secured by Cashfree · 256-bit SSL encryption
       </div>
     </div>
   );
@@ -1095,8 +1097,8 @@ function RenewalTab({ data }: { data: LicenseFullData }) {
         {[
           {
             label: "Plan",
-            value: data.status === "TRIAL_ACTIVE" ? "Free Trial" : data.plan === "YEARLY" ? "Annual" : data.plan === "MONTHLY" ? "Monthly" : "—",
-            sub: data.status === "TRIAL_ACTIVE" ? "7-day evaluation" : data.plan === "YEARLY" ? "Billed annually" : "Billed monthly",
+            value: data.status === "TRIAL_ACTIVE" ? "Free Trial" : data.plan ? `${PLAN_CONFIG[data.plan]?.name ?? data.plan} (${data.plan === "YEARLY" ? "Annual" : "Monthly"})` : "-",
+            sub: data.status === "TRIAL_ACTIVE" ? "30-day evaluation" : data.plan === "YEARLY" ? "Billed annually" : "Billed monthly",
           },
           {
             label: expired ? "Expired On" : "Expires On",
@@ -1106,7 +1108,7 @@ function RenewalTab({ data }: { data: LicenseFullData }) {
           {
             label: "Payment",
             value: data.paymentStatus || "—",
-            sub: "Contact support to renew",
+            sub: "Renew from the Plans tab",
           },
         ].map((c) => (
           <div key={c.label} className="rounded-xl bg-[var(--color-surface-sunken)] border border-[var(--color-border)] px-4 py-4">
@@ -1121,9 +1123,9 @@ function RenewalTab({ data }: { data: LicenseFullData }) {
       <SCard title="How to Renew" icon={RefreshCw}>
         <ol className="space-y-4">
           {[
-            { n: "1", title: "Contact Support", desc: "Reach out to PPMS support via email or phone to purchase or renew your subscription.", icon: Mail },
-            { n: "2", title: "Receive Your License Key", desc: "You'll receive a new key (format: PPMS-XXXX-XXXX-XXXX-XXXX) via email within 1 business day.", icon: Key },
-            { n: "3", title: "Activate the Key", desc: "Go to the Activate tab, enter your new key, and click Activate. Your license renews immediately.", icon: ShieldCheck },
+            { n: "1", title: "Open the Plans tab", desc: "Choose your plan. Turn on monthly auto-pay if you want it to renew by itself.", icon: Crown },
+            { n: "2", title: "Pay securely with Cashfree", desc: "Pay with UPI or card. Your license is extended as soon as the payment is confirmed, and unused days are kept.", icon: CreditCard },
+            { n: "3", title: "Or use a license key", desc: "If support gave you a key (PPMS-XXXX-XXXX-XXXX-XXXX), enter it in the Activate tab.", icon: Key },
           ].map((s) => {
             const Icon = s.icon;
             return (
@@ -1190,6 +1192,8 @@ const ACTION_META: Record<string, { label: string; cls: string; Icon: React.Elem
   TRIAL_STARTED: { label: "Trial Started",   cls: "bg-amber-50 text-amber-700 border-amber-200",    Icon: Clock        },
   ACTIVATED:     { label: "Activated",       cls: "bg-emerald-50 text-emerald-700 border-emerald-200", Icon: Key       },
   REACTIVATED:   { label: "Reactivated",     cls: "bg-teal-50 text-teal-700 border-teal-100",        Icon: RefreshCw   },
+  PAYMENT:       { label: "Payment",         cls: "bg-emerald-50 text-emerald-700 border-emerald-200", Icon: CreditCard  },
+  CANCELLED:     { label: "Auto-pay Cancelled", cls: "bg-red-50 text-red-700 border-red-200",       Icon: XCircle     },
   VERIFIED:      { label: "Verified",        cls: "bg-[var(--color-primary-50)] text-[var(--color-primary-700)] border-[var(--color-primary-200)]", Icon: ShieldCheck },
 };
 
@@ -1339,7 +1343,55 @@ export function LicenseSection({ initialTab = "overview" }: { initialTab?: LicTa
     getLicenseFullDetails().then((d) => { setData(d); setLoading(false); });
   }
 
+  const [autopayNote, setAutopayNote] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [cancelling, setCancelling]   = useState(false);
+
   useEffect(() => { load(); }, []);
+
+  // Back from Cashfree's auto-pay approval page: ask the server to verify it.
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("autopay") !== "return") return;
+    window.history.replaceState(null, "", "/settings?section=licenses&tab=plans");
+    getLicenseFullDetails().then(async (d) => {
+      if (!d) return;
+      try {
+        const res = await fetch("/api/cashfree/subscription/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doctorId: d.doctorId }),
+        });
+        const v = await res.json() as { success?: boolean; error?: string };
+        setAutopayNote(v.success
+          ? { ok: true, msg: "Auto-pay is on. Your licence is active and will renew every month." }
+          : { ok: false, msg: v.error ?? "Auto-pay was not completed." });
+      } catch {
+        setAutopayNote({ ok: false, msg: "Could not confirm auto-pay. Refresh in a minute; if you were charged, contact support." });
+      }
+      load();
+    });
+  }, []);
+
+  async function cancelAutopay() {
+    if (!data) return;
+    if (!window.confirm("Stop auto-pay? Your licence stays active until the end of the month you have paid for, then it will not renew.")) return;
+    setCancelling(true);
+    try {
+      const res = await fetch("/api/cashfree/subscription/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ doctorId: data.doctorId }),
+      });
+      const v = await res.json() as { success?: boolean; error?: string };
+      setAutopayNote(v.success
+        ? { ok: true, msg: "Auto-pay cancelled. Your licence stays active until its end date." }
+        : { ok: false, msg: v.error ?? "Could not cancel auto-pay." });
+    } catch {
+      setAutopayNote({ ok: false, msg: "Could not cancel auto-pay. Please try again." });
+    }
+    setCancelling(false);
+    load();
+  }
 
   return (
     <div className="space-y-5">
@@ -1400,7 +1452,42 @@ export function LicenseSection({ initialTab = "overview" }: { initialTab?: LicTa
         </div>
       ) : (
         <>
-          {tab === "overview"  && <OverviewTab  data={data} onTabChange={setTab} />}
+          {autopayNote && (
+            <div className={`rounded-xl border px-4 py-3 text-xs font-medium ${autopayNote.ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>
+              {autopayNote.msg}
+            </div>
+          )}
+          {data.autopayStatus && data.autopayStatus !== "PENDING" && (tab === "overview" || tab === "plans") && (
+            <div className="rounded-xl border border-[var(--color-border)] bg-white px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-[var(--color-ink-700)]">
+                <p className="font-semibold text-sm text-[var(--color-ink-900)]">
+                  Monthly auto-pay: {
+                    data.autopayStatus === "ACTIVE" ? "On"
+                    : data.autopayStatus === "CANCELLED" ? "Cancelled"
+                    : data.autopayStatus === "ON_HOLD" ? "On hold"
+                    : "Last debit failed"
+                  }
+                </p>
+                <p className="mt-0.5 text-[var(--color-ink-500)]">
+                  {data.autopayStatus === "ACTIVE"
+                    ? `Next automatic charge around ${fmt(data.autopayNextChargeAt)} at the regular price.`
+                    : data.autopayStatus === "CANCELLED"
+                      ? "No further automatic charges. Your licence runs until its end date."
+                      : "Renew from the Plans tab to keep your licence active."}
+                </p>
+              </div>
+              {data.autopayStatus === "ACTIVE" && (
+                <button
+                  onClick={cancelAutopay}
+                  disabled={cancelling}
+                  className="shrink-0 px-4 py-2 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 transition-colors disabled:opacity-60"
+                >
+                  {cancelling ? "Cancelling…" : "Cancel auto-pay"}
+                </button>
+              )}
+            </div>
+          )}
+          {tab === "overview"  && <OverviewTab  data={data} onTabChange={setTab} onRefresh={load} />}
           {tab === "activate"  && <ActivateTab  data={data} onRefresh={load} />}
           {tab === "plans"     && <PlansTab     data={data} onRefresh={load} onTabChange={setTab} />}
           {tab === "renewal"   && <RenewalTab   data={data} />}
