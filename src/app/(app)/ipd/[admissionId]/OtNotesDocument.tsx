@@ -150,6 +150,7 @@ export function OtNotesDocument({ h, n }: { h: OtNotesHeader; n: OtNotesCopy }) 
           {has(n.findings) && <Row title="Intra-operative findings"><p className="whitespace-pre-line">{n.findings}</p></Row>}
           {has(n.complications) && <Row title="Complications"><p className="whitespace-pre-line">{n.complications}</p></Row>}
           {has(n.instructions) && <Row title="Post-operative instructions"><p className="whitespace-pre-line">{n.instructions}</p></Row>}
+          {has(n.abortInViewOf) && <Row title="Abort"><p className="whitespace-pre-line"><b>In view of: </b>{n.abortInViewOf}</p></Row>}
 
           {/* Signature */}
           <div className="mt-6 grid grid-cols-2 gap-12 break-inside-avoid text-[11px]">

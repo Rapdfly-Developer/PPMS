@@ -138,6 +138,22 @@ export async function verifyOtForm(admissionId: string, key: string): Promise<Re
   return {};
 }
 
+/** Unfreeze: take a form's OT verification off, so it can be changed and verified again (until Confirm). */
+export async function unverifyOtForm(admissionId: string, key: string): Promise<Result> {
+  const l = await loadCase(admissionId, "ot.verify");
+  const { admission: a, otCase: c, user } = l;
+  if (!inOt(a)) return { error: "The file is not in OT." };
+  if (c.confirmedAt) return { error: "Everything is already confirmed; the forms are locked for the operation." };
+  const v = parseVerified(c.verified);
+  if (!v[key]) return {};
+  delete v[key];
+  await prisma.otCase.update({ where: { admissionId }, data: { verified: JSON.stringify(v) } });
+  const title = a.forms.find((f) => f.key === key)?.title ?? key;
+  await audit(user, admissionId, "OT_FORM_UNFROZEN", title, { key });
+  refresh(admissionId);
+  return {};
+}
+
 export async function confirmOtVerified(admissionId: string): Promise<Result> {
   const l = await loadCase(admissionId, "ot.verify");
   const { admission: a, otCase: c, user } = l;

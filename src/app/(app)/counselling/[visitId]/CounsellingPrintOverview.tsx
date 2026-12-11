@@ -197,7 +197,7 @@ export function CounsellingOverview(p: {
     body = (
       <div className="space-y-4">
         <Block label="Doctor review" icon={<ShieldCheck size={12} className={iconCls} />}>
-          <KV label="Proceed for surgery" value={p.fit ? `Yes${p.fitBy ? `, marked by ${p.fitBy}` : ""}${p.fitAt ? ` on ${day(p.fitAt)}` : ""}` : "Not yet"} />
+          <KV label="Proceed for eligibility" value={p.fit ? `Yes${p.fitBy ? `, marked by ${p.fitBy}` : ""}${p.fitAt ? ` on ${day(p.fitAt)}` : ""}` : "Not yet"} />
         </Block>
         <Block label="Investigations" icon={<FlaskConical size={12} className={iconCls} />}>
           {p.orders.length === 0 ? <Empty>No investigations ordered.</Empty> : (

@@ -981,6 +981,8 @@ export interface OtNotesData {
   findings: string;
   complications: string;
   instructions: string;
+  /** Abort: in view of (the reason, written in the notes). */
+  abortInViewOf?: string;
 }
 
 export function defaultOtNotes(c: FormContext, steps: string[]): OtNotesData {

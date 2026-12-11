@@ -206,12 +206,14 @@ function TextForm({ value, editable, onChange, rows = 18, mono }: { value: strin
 
 const STRUCTURED = new Set(["implant", "consents", "checklist", "education", "treatment", "nurse", "otNotes", "postOpNotes"]);
 
-export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onRefresh, part }: {
+export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onRefresh, part, inOt = false }: {
   d: FileData; keyName: string; title: string; display?: boolean; row: FormRow | undefined; can: Can; onRefresh: () => void;
   /** The row that holds the freeze state when it is not the form's own (Diet Chart). */
   freezeRow?: FormRow;
   /** Education form: which of its two tabs (Patient Education or Diet Chart) is shown. */
   part?: EducationPart;
+  /** Opened from the OT screen: the form follows the OT rules for editing. */
+  inOt?: boolean;
 }) {
   const defaults = (d.defaults[keyName] ?? { text: "" }) as FormJson;
   const initial: FormJson = (() => {
@@ -241,11 +243,11 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   const frozen = !!fr?.frozen;
   // Education and the Diet Chart stay editable after OT, but while in the ward a frozen one is locked
   const lockedByFreeze = keyName === "education" && frozen && d.status === "ADMITTED";
-  const editable = can.edit && formEditable(keyName, frozen, d.status) && !display && !lockedByFreeze;
+  const editable = can.edit && formEditable(keyName, frozen, d.status, inOt) && !display && !lockedByFreeze;
   const freezable = FREEZABLE_KEYS.includes(freezeKey);
   const canFreeze = freezable && can.edit && !frozen && d.status === "ADMITTED";
   const canUnfreeze = freezable && can.edit && frozen && d.status === "ADMITTED";
-  const canLog = can.edit && logsOpen(d.status, keyName);
+  const canLog = can.edit && logsOpen(d.status, keyName, inOt);
 
   // Auto-save while editing (no Save button), like the Counselling screen
   const saveState = useAutoSave(value, async (val) => {

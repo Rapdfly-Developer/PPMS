@@ -99,11 +99,12 @@ export function requiredKeys(type: string, formKeys: string[], fileTabs: string[
  * counts as confirmed for Shift to OT. All other forms lock when frozen.
  * Nothing is editable while the patient is in OT or after discharge.
  */
-/** The forms that stay editable while the file is in OT (all others are read-only there). */
+/** The forms open for editing by default in OT; the others can be edited there after a warning. */
 export const OT_EDITABLE_KEYS: string[] = ["nurse", "otNotes", "postOpNotes"];
 
-export function formEditable(key: string, frozen: boolean, status: string): boolean {
-  if (status === "IN_OT") return OT_EDITABLE_KEYS.includes(key);
+/** inOtFile: the form is opened from the OT screen, where every form can be edited (others after a warning). */
+export function formEditable(key: string, frozen: boolean, status: string, inOtFile = false): boolean {
+  if (status === "IN_OT") return inOtFile || OT_EDITABLE_KEYS.includes(key);
   if (status !== "ADMITTED" && status !== "POST_OP") return false;
   const tillDischarge = IPD_FORMS.some((f) => f.key === key && f.postOp);
   if (status === "POST_OP") return tillDischarge;
@@ -111,8 +112,8 @@ export function formEditable(key: string, frozen: boolean, status: string): bool
 }
 
 /** Nurse / treatment / diet entries can be added until discharge; while in OT only the Nurse Notes take entries. */
-export function logsOpen(status: string, key?: string): boolean {
-  if (status === "IN_OT") return !!key && OT_EDITABLE_KEYS.includes(key);
+export function logsOpen(status: string, key?: string, inOtFile = false): boolean {
+  if (status === "IN_OT") return !!key && (inOtFile || OT_EDITABLE_KEYS.includes(key));
   return status === "ADMITTED" || status === "POST_OP";
 }
 

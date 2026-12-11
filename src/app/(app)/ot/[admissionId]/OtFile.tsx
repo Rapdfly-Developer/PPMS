@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import {
   ArrowLeft, User, FolderOpen, CheckCircle2, Circle, ShieldCheck, Play, Syringe, Square, BedDouble, OctagonX, Lock,
-  ChevronDown, ChevronUp, AlertTriangle, Loader2, Save, LogOut, Printer, Hash, FileText,
+  ChevronDown, ChevronUp, AlertTriangle, Loader2, Save, LogOut, Printer, Hash, FileText, Unlock, Pencil,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { fileHref } from "@/lib/file-href";
@@ -29,7 +29,7 @@ import { FIELD_OPTIONS } from "@/lib/ipd-field-options";
 import { useSuggest } from "@/components/ui/Suggest";
 import {
   abortOperation, anaesthesiaAdministered, beginOperation, confirmOtVerified, dischargeFromOt, endOperation,
-  requestOtDischargeOtp, saveOtNotes, saveOtOutcome, saveOtWardForm, shiftToWard, verifyOtForm,
+  requestOtDischargeOtp, saveOtNotes, saveOtOutcome, saveOtWardForm, shiftToWard, unverifyOtForm, verifyOtForm,
 } from "../actions";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -202,6 +202,9 @@ export function OtFile({ d, oc, items: given, draft, can }: { d: FileData; oc: O
   const [dialog, setDialog] = useState<null | "confirm" | "begin" | "anaesthesia" | "anaesthesiaReason" | "end" | "abort" | "shift" | "shiftReason" | "dischargeAsk" | "discharge">(null);
   const [showSummary, setShowSummary] = useState(true);
   const [picked, setPicked] = useState(items[0]?.key ?? "summary");
+  // Forms other than Nurse / Draft OT / Draft Post-op notes open for editing only after the warning
+  const [unlocked, setUnlocked] = useState<Set<string>>(() => new Set());
+  const [editAsk, setEditAsk] = useState<string | null>(null);
   const pinRef = useRef<HTMLDivElement>(null);
   const [pinH, setPinH] = useState(0);
   useEffect(() => {
@@ -455,21 +458,42 @@ export function OtFile({ d, oc, items: given, draft, can }: { d: FileData; oc: O
                 <div className="sticky z-20 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-3 py-1.5" style={{ top: pinH + 4 }}>
                   <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-500)]">Verify in OT · <span className="tabular-nums">{verifiedCount}/{required.length}</span></span>
                   {oc.verified[sel.form] ? (
-                    <span className="inline-flex items-center gap-2 text-caption font-semibold text-[var(--color-ink-600)]">
-                      <span className="inline-flex items-center gap-1.5"><Lock size={12} /> Verified by {oc.verified[sel.form].by} · {fmtFull(oc.verified[sel.form].at)}</span>
+                    <span className="inline-flex flex-wrap items-center gap-2 text-caption font-semibold text-[var(--color-ink-600)]">
+                      <span className="inline-flex items-center gap-1.5"><Lock size={12} /> Verified and frozen by {oc.verified[sel.form].by} · {fmtFull(oc.verified[sel.form].at)}</span>
+                      {can.verify && !oc.confirmedAt && (
+                        <button type="button" disabled={pending} onClick={() => run(() => unverifyOtForm(d.id, sel.form))} className={btnGhost}><Unlock size={13} /> Unfreeze</button>
+                      )}
                       {verifiedCount < required.length && (
                         <button type="button" onClick={() => setPicked(nextToVerify(sel.key))} className={btnGhost}>Next form</button>
                       )}
                     </span>
                   ) : can.verify && !oc.confirmedAt ? (
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                    {can.notes && !OT_EDITABLE_KEYS.includes(sel.form) && !unlocked.has(sel.form) && (
+                      <button type="button" onClick={() => setEditAsk(sel.form)} className={btnGhost}><Pencil size={13} /> Edit</button>
+                    )}
                     <button disabled={pending} onClick={() => run(() => verifyOtForm(d.id, sel.form), undefined, () => setPicked(nextToVerify(sel.key)))} className={btnPrimary}>
                       {pending ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />} {verifiedCount + 1 < required.length ? "Verify & next" : "Verify & freeze"}
                     </button>
+                    </span>
                   ) : <span className="text-caption font-semibold text-[var(--color-ink-400)]">Not verified</span>}
                 </div>
                 <FormPanel key={sel.key} d={d} keyName={sel.form} title={sel.title} display={sel.display} row={rowOf(sel.form)}
                   freezeRow={sel.part === "diet" ? rowOf("diet") : undefined} part={sel.part}
-                  can={OT_EDITABLE_KEYS.includes(sel.form) ? { ...READ_ONLY, edit: can.notes } : READ_ONLY} onRefresh={refresh} />
+                  can={(OT_EDITABLE_KEYS.includes(sel.form) || unlocked.has(sel.form)) && !oc.verified[sel.form] ? { ...READ_ONLY, edit: can.notes } : READ_ONLY}
+                  inOt onRefresh={refresh} />
+                {editAsk && (
+                  <Modal title="Edit this form in OT?" onClose={() => setEditAsk(null)}>
+                    <p className="flex items-start gap-2 text-sm text-[var(--color-ink-700)]">
+                      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                      <span>This form was completed in the ward. In OT normally only the Nurse Notes, Draft OT Notes and Draft Post-op Notes are changed. Any change you make here is saved to the patient&apos;s file.</span>
+                    </p>
+                    <div className="mt-4 flex justify-end gap-2">
+                      <button type="button" onClick={() => setEditAsk(null)} className={btnGhost}>Cancel</button>
+                      <button type="button" onClick={() => { setUnlocked((s) => new Set(s).add(editAsk)); setEditAsk(null); }} className={btnPrimary}><Pencil size={14} /> Yes, edit</button>
+                    </div>
+                  </Modal>
+                )}
               </>
             )}
           </section>

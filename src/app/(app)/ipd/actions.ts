@@ -16,7 +16,7 @@ import { parseExtraResults } from "@/lib/investigation-extra-results";
 import { checkOwnPassword, keepLockedConsents, withUnlock } from "@/lib/consent-lock";
 import { SUPERSEDED } from "@/lib/counselling";
 import {
-  ALWAYS_TABS, FREEZABLE_KEYS, OT_EDITABLE_KEYS, TAB_COLOURS, TAB_COLOUR_CATEGORY, IPD_FORMS, attachOpen, canDischargeNow, canGoToOt, formEditable, isCustomKey, isDischargeData, logsOpen, requiredKeys, tabChoices,
+  ALWAYS_TABS, FREEZABLE_KEYS, TAB_COLOURS, TAB_COLOUR_CATEGORY, IPD_FORMS, attachOpen, canDischargeNow, canGoToOt, formEditable, isCustomKey, isDischargeData, logsOpen, requiredKeys, tabChoices,
   type LogEntry, WARD_TYPE_LABEL,
 } from "@/lib/ipd";
 
@@ -33,6 +33,13 @@ async function loadAdmission(admissionId: string, ...permissions: string[]) {
   });
   if (!admission) throw new Error("Admission not found");
   return { user, scope, admission };
+}
+
+/** Has this form been verified (frozen) in OT? */
+async function verifiedInOt(admissionId: string, key: string): Promise<boolean> {
+  const c = await prisma.otCase.findUnique({ where: { admissionId }, select: { verified: true } });
+  if (!c?.verified) return false;
+  try { return !!(JSON.parse(c.verified) as Record<string, unknown>)[key]; } catch { return false; }
 }
 
 function refresh(admissionId: string, udid?: string | null) {
@@ -172,15 +179,17 @@ export async function changeAdmissionType(admissionId: string, type: string, oth
 
 export async function saveForm(admissionId: string, key: string, data: unknown): Promise<Result> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ipd.discharge", "ot.notes");
-  // OT notes permission alone: only the forms kept editable in OT, while the file is in OT
-  if (!userCan(user, "ipd.edit") && !userCan(user, "ipd.discharge") && !(admission.status === "IN_OT" && OT_EDITABLE_KEYS.includes(key))) {
+  // OT notes permission alone: the forms can be changed while the file is in OT
+  if (!userCan(user, "ipd.edit") && !userCan(user, "ipd.discharge") && admission.status !== "IN_OT") {
     return { error: "You do not have permission to change this form." };
   }
+  // In OT, a form verified there is frozen until it is unfrozen
+  if (admission.status === "IN_OT" && await verifiedInOt(admissionId, key)) return { error: "This form is verified and frozen in OT. Unfreeze it first." };
   if (!knownKey(key, admission.forms)) return { error: "Unknown form." };
   const row = admission.forms.find((f) => f.key === key);
   // The discharge summary is reviewed and edited during discharge, even if frozen earlier
   const discharging = key === "discharge" && canDischargeNow(admission.admissionType, admission.status);
-  if (!formEditable(key, !!row?.frozen, admission.status) && !discharging) {
+  if (!formEditable(key, !!row?.frozen, admission.status, true) && !discharging) {
     return { error: "This form is frozen and can't be changed." };
   }
   // In the ward, once both Patient Education and the Diet Chart are frozen the form can't change
@@ -444,9 +453,10 @@ export async function addFormLog(
   entry: string | { text: string; kind?: string; meta?: Record<string, unknown> },
 ): Promise<Result> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ot.notes");
-  if (!userCan(user, "ipd.edit") && !(admission.status === "IN_OT" && OT_EDITABLE_KEYS.includes(key))) return { error: "You do not have permission to add entries here." };
+  if (!userCan(user, "ipd.edit") && admission.status !== "IN_OT") return { error: "You do not have permission to add entries here." };
+  if (admission.status === "IN_OT" && await verifiedInOt(admissionId, key)) return { error: "This form is verified and frozen in OT. Unfreeze it first." };
   if (!["education", "treatment", "nurse"].includes(key)) return { error: "Entries can't be added to this form." };
-  if (!logsOpen(admission.status, key)) return { error: "Entries can't be added now." };
+  if (!logsOpen(admission.status, key, true)) return { error: "Entries can't be added now." };
   const e = typeof entry === "string" ? { text: entry } : entry;
   const t = (e.text ?? "").trim();
   if (!t) return { error: "Enter the note." };

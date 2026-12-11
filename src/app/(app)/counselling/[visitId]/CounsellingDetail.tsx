@@ -813,7 +813,7 @@ export function CounsellingDetail({
   const [preOpTime, setPreOpTime] = useState(rec.preOpTime || (data.preOp ? format(new Date(data.preOp.dateTime), "HH:mm") : ""));
 
   const [sheet, setSheet] = useState<SheetId>("sheet");
-  const [modal, setModal] = useState<null | "fit" | "revertFit" | "addInv" | "postpone" | "noShow">(null);
+  const [modal, setModal] = useState<null | "fit" | "zeroInv" | "revertFit" | "addInv" | "postpone" | "noShow">(null);
   const [showActivity, setShowActivity] = useState(false);
   const [overviewMode, setOverviewMode] = useState(false);
   const [showPrint, setShowPrint] = useState(false);
@@ -967,11 +967,11 @@ export function CounsellingDetail({
       type="button"
       disabled={pending || !!fitBlocked}
       title={fitBlocked || "Reports seen and approved by the doctor"}
-      onClick={() => { setError(""); setModal("fit"); }}
+      onClick={() => { setError(""); setModal(currentOrders.length === 0 ? "zeroInv" : "fit"); }}
       className="inline-flex items-center gap-1.5 h-7 pl-2 pr-3 rounded-full border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800 shadow-[0_1px_2px_rgba(180,83,9,0.12)] hover:bg-amber-100 hover:border-amber-400 active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100 transition-[background-color,border-color,transform]"
     >
       <span className="grid place-items-center w-4 h-4 rounded-full bg-amber-500 text-white"><Check size={10} strokeWidth={3} /></span>
-      Proceed for Surgery
+      Proceed for Eligibility
     </button>
   );
 
@@ -1325,7 +1325,7 @@ export function CounsellingDetail({
       {/* ── G ─────────────────────────────────────────────────────── */}
       <SectionCard
         step={4} defaultOpen={advance.trim() !== "" || advanceReceived} icon={<IndianRupee size={15} />} title="Advance Payment"
-        locked={!rec.fitForSurgery || expired} lockedText={expired ? "Locked: reports expired. Reopen counselling first" : "Unlocks after Proceed for Surgery"}
+        locked={!rec.fitForSurgery || expired} lockedText={expired ? "Locked: reports expired. Reopen counselling first" : "Unlocks after Proceed for Eligibility"}
         right={advanceDone ? <DoneTag tone="primary">Recorded</DoneTag> : null}
       >
         {(
@@ -1447,7 +1447,7 @@ export function CounsellingDetail({
         {rec.fitForSurgery ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-ink-700)]">
-              <DoneTag tone="amber">Proceed for surgery</DoneTag>
+              <DoneTag tone="amber">Proceed for eligibility</DoneTag>
               <span>
               Marked to proceed by <b>{rec.fitByName ?? "-"}</b>{rec.fitAt ? <> on {fmtDateTime(rec.fitAt)}</> : ""}
               {validUntil && <span className="text-[var(--color-ink-500)]"> · Reports valid till {fmtDate(validUntil)}</span>}
@@ -1797,7 +1797,7 @@ export function CounsellingDetail({
               advanceDone ? "bg-emerald-50 border-emerald-200 text-emerald-700" : rec.fitForSurgery ? "bg-amber-50 border-amber-200 text-amber-700" : "bg-[var(--color-surface-sunken)] border-[var(--color-border)] text-[var(--color-ink-500)]"
             }`}>
               <IndianRupee size={12} />
-              {advanceDone ? "Advance recorded" : rec.fitForSurgery ? "Advance pending" : "Payment after Proceed for Surgery"}
+              {advanceDone ? "Advance recorded" : rec.fitForSurgery ? "Advance pending" : "Payment after Proceed for Eligibility"}
             </span>
           {canEdit && (
             <span className={`text-xs font-medium ${dirty ? "text-amber-700" : savedFlash ? "text-emerald-700" : "text-[var(--color-ink-400)]"}`}>
@@ -1829,7 +1829,7 @@ export function CounsellingDetail({
         />
       )}
       {modal === "revertFit" && (
-        <Modal title="Revert Proceed for Surgery?" onClose={() => setModal(null)}>
+        <Modal title="Revert Proceed for Eligibility?" onClose={() => setModal(null)}>
           <p className="text-sm text-[var(--color-ink-700)]">The patient goes back to Pending and the reports validity is cleared. An upcoming pre-op appointment is cancelled and the patient leaves IPD Upcoming. The advance stays recorded.</p>
           {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
           <div className="mt-4 flex justify-end gap-2">
@@ -1841,8 +1841,17 @@ export function CounsellingDetail({
           </div>
         </Modal>
       )}
+      {modal === "zeroInv" && (
+        <Modal title="No investigations" onClose={() => setModal(null)}>
+          <p className="text-sm text-[var(--color-ink-700)]">There are 0 investigations for this patient. Proceed for eligibility without investigations?</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button className={btnOutline} onClick={() => setModal(null)}>No</button>
+            <button className={btnPrimary} onClick={() => setModal("fit")}>Yes, proceed</button>
+          </div>
+        </Modal>
+      )}
       {modal === "fit" && (
-        <Modal title="Confirm Proceed for Surgery" onClose={() => setModal(null)} wide>
+        <Modal title="Confirm Proceed for Eligibility" onClose={() => setModal(null)} wide>
           <div className="grid grid-cols-1 gap-3">
             {/* Surgery */}
             <ConfirmCard icon={<Scissors size={13} />} title="Surgery">
@@ -1913,7 +1922,7 @@ export function CounsellingDetail({
                 if (err) return { error: err };
                 return markFitForSurgery(data.visitId);
               }, () => setModal(null))}>
-              <ShieldCheck size={15} /> Confirm Proceed for Surgery
+              <ShieldCheck size={15} /> Confirm Proceed for Eligibility
             </button>
           </div>
         </Modal>

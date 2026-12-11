@@ -54,7 +54,7 @@ async function askGroq(system: string, mime: string, base64: string): Promise<Vi
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
-      model: process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
+      model: process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b",
       temperature: 0,
       response_format: { type: "json_object" },
       messages: [

@@ -10,6 +10,7 @@ import { MedicationEntry, type MedicationDraft } from "@/components/emr/Medicati
 import {
   BookOpen, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, GripVertical, Loader2, Plus, Printer, RotateCcw,
   CalendarDays, Clock, Eye, FlaskConical, Minus, Pencil, Trash2, X, Utensils, Sun, Sunrise, Sunset, Moon, Pill, Droplet, History,
+  OctagonX,
 } from "lucide-react";
 import { printInPlace } from "@/lib/print-in-place";
 import { ChipRow, SuggestField, SelectWithCustom, removeLine, useCustomOptions } from "./customOptions";
@@ -2293,7 +2294,12 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
   const [teamEdit, setTeamEdit] = useState(false);
   // Findings, events and instructions: three cards that open on click, with keywords for this kind of surgery
   const kw = otKeywords(v.procedure || f.ctx.surgery);
-  const [notePanel, setNotePanel] = useState<"" | "findings" | "events" | "instructions">(() => (v.findings ? "findings" : v.complications && v.complications !== "None" ? "events" : v.instructions ? "instructions" : ""));
+  // Each card opens on its own; opening one keeps the others open
+  type NoteCard = "findings" | "events" | "instructions" | "abort";
+  const [openCards, setOpenCards] = useState<Set<NoteCard>>(() => new Set(([
+    v.findings ? "findings" : "", v.complications && v.complications !== "None" ? "events" : "", v.instructions ? "instructions" : "", v.abortInViewOf ? "abort" : "",
+  ] as const).filter(Boolean) as NoteCard[]));
+  const toggleCard = (k: NoteCard) => setOpenCards((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   // Names typed for the assistant, anaesthetist and scrub nurse join a library (kept on this device) that fills them in next time
   const assistantLib = useCustomOptions("ot_assistant", []);
   const anaesthetistLib = useCustomOptions("ot_anaesthetist", []);
@@ -2467,20 +2473,22 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
             ["findings", "Intra-operative findings", !!v.findings],
             ["events", "Events / complications", !!v.complications && v.complications !== "None"],
             ["instructions", "Post-operative instructions", !!v.instructions],
+            ["abort", "Abort", !!v.abortInViewOf],
           ] as const).map(([k, label, filled]) => (
             <span key={k} className="relative">
-              <DispositionToggle icon={<Pencil size={15} />} label={label} active={notePanel === k} onClick={() => setNotePanel(notePanel === k ? "" : k)} />
+              <DispositionToggle icon={k === "abort" ? <OctagonX size={15} /> : <Pencil size={15} />} label={label} active={openCards.has(k)} onClick={() => toggleCard(k)} />
               {filled && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white" title="Filled" />}
             </span>
           ))}
         </div>
-        {notePanel === "findings" && (
+        <div className="flex flex-col gap-3">
+        {openCards.has("findings") && (
           <div className="rounded-xl border border-[var(--color-border)] p-4">
             <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Intra-operative findings</p>
             <Area value={v.findings} onChange={(x) => set("findings", x)} disabled={!editable} rows={3} opts={{ storeKey: `ot_findings_${kw.group}`, builtIns: kw.findings }} chipsBelow />
           </div>
         )}
-        {notePanel === "events" && (
+        {openCards.has("events") && (
           <div className="rounded-xl border border-[var(--color-border)] p-4">
             <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Events / complications</p>
             <SuggestField storeKey={`ot_complications_${kw.group}`} builtIns={kw.complications} value={v.complications} onChange={(x) => set("complications", x)} disabled={!editable}>
@@ -2489,12 +2497,24 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
             {editable && <div className="mt-1.5"><ChipRow storeKey={`ot_complications_${kw.group}`} builtIns={kw.complications} isOn={(x) => v.complications === x} onPick={(x) => set("complications", x)} onRemove={() => set("complications", "")} /></div>}
           </div>
         )}
-        {notePanel === "instructions" && (
+        {openCards.has("instructions") && (
           <div className="rounded-xl border border-[var(--color-border)] p-4">
             <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Post-operative instructions</p>
             <Area value={v.instructions} onChange={(x) => set("instructions", x)} disabled={!editable} rows={3} opts={{ storeKey: `ot_instructions_${kw.group}`, builtIns: kw.instructions }} chipsBelow />
           </div>
         )}
+        {openCards.has("abort") && (
+          <div className="rounded-xl border border-[var(--color-border)] p-4">
+            <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Abort</p>
+            <div className="flex items-start gap-3">
+              <p className="w-24 shrink-0 pt-2.5 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">In View Of</p>
+              <div className="min-w-0 flex-1">
+                <Area value={v.abortInViewOf ?? ""} onChange={(x) => set("abortInViewOf", x)} disabled={!editable} rows={2} opts={{ storeKey: `ot_abort_${kw.group}`, builtIns: [] }} chipsBelow />
+              </div>
+            </div>
+          </div>
+        )}
+        </div>
       </section>
     </div>
   );
