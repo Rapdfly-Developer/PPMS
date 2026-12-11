@@ -245,7 +245,7 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   const freezable = FREEZABLE_KEYS.includes(freezeKey);
   const canFreeze = freezable && can.edit && !frozen && d.status === "ADMITTED";
   const canUnfreeze = freezable && can.edit && frozen && d.status === "ADMITTED";
-  const canLog = can.edit && logsOpen(d.status);
+  const canLog = can.edit && logsOpen(d.status, keyName);
 
   // Auto-save while editing (no Save button), like the Counselling screen
   const saveState = useAutoSave(value, async (val) => {
