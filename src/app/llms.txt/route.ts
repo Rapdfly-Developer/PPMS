@@ -16,6 +16,7 @@ const BODY = `# RF Health
 
 ## Pages
 - [Home](https://ppmsai.com/): product overview, pricing and FAQ
+- [Why PPMS](https://ppmsai.com/why-ppms/): why an ophthalmology-specific system
 - [Privacy Policy](https://ppmsai.com/privacy)
 - [Terms](https://ppmsai.com/terms)
 - [Refund Policy](https://ppmsai.com/refund)
