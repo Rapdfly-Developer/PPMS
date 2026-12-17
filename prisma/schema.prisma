@@ -35,6 +35,7 @@ model User {
   deletionOtps       AccountDeletionOtp[]
   deletionRequests   AccountDeletionRequest[]
   assistantChatMessages AssistantChatMessage[]
+  patientViewers        PatientViewer[]
 }
 
 model Doctor {
@@ -1621,6 +1622,8 @@ model IpdAdmission {
   returnedFromOtAt   DateTime?
   dischargedAt       DateTime?
   dischargedBy       String?
+  // When the discharged patient goes to the Patient Library: the end of the next day, or sooner if sent
+  libraryAt          DateTime?
   dischargeNotes     String?
   dischargeOtp       String?
   dischargeOtpExpires DateTime?
@@ -1877,4 +1880,21 @@ model AssistantChatMessage {
 
   @@index([userId, patientId, createdAt])
   @@index([patientId])
+}
+
+// Who has a page open right now. One row per open page, kept alive while it is
+// on screen and removed when it is left; rows that stop being renewed are cleared.
+model PatientViewer {
+  id       String   @id // made by the browser for each page it opens
+  page     String   // e.g. "ipd:<admissionId>" or "page:/opd", see src/lib/patient-viewers.ts
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name     String
+  role     String
+  openedAt DateTime @default(now())
+  seenAt   DateTime @default(now())
+
+  @@index([page, seenAt])
+  @@index([seenAt])
+  @@index([userId])
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/rbac";
-import { canRecordRefraction } from "@/lib/refraction-access";
+import { canUploadClinical } from "@/lib/upload-access";
 import { storeUpload, UPLOAD_TYPES } from "@/lib/file-storage";
 import { fileHref } from "@/lib/file-href";
 
@@ -15,9 +15,9 @@ const MAX_SIZE = 15 * 1024 * 1024;
  * { href }, the address the browser may open it at.
  */
 export async function POST(req: NextRequest) {
-  // Staff recording refraction attach AR slips, so they may upload too.
+  // Staff recording refraction attach AR slips, and staff filling Counselling, IPD or OT attach files there.
   const user = await requireUser();
-  if (user.role !== "DOCTOR" && user.role !== "HOSPITAL" && !canRecordRefraction(user)) {
+  if (!canUploadClinical(user)) {
     return NextResponse.json({ error: "You do not have permission to upload files." }, { status: 403 });
   }
 

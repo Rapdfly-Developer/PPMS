@@ -592,7 +592,8 @@ export function AppointmentsClient({
             </div>
 
             {groups.filter(({ key }) => key === activeSection).map(({ key, label, sub, appts: grpAppts, accent, badge, head }) => {
-              if (grpAppts.length === 0) {
+              // The Upcoming calendar is always shown, also without appointments
+              if (grpAppts.length === 0 && key !== "upcoming") {
                 return (
                   <div key={key} className="text-center py-12 text-[var(--color-ink-400)] text-label sm:text-sm">
                     No {label.toLowerCase()} found.

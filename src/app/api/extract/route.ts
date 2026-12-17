@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/rbac";
-import { canRecordRefraction } from "@/lib/refraction-access";
+import { canUploadClinical } from "@/lib/upload-access";
 import { UPLOAD_TYPES } from "@/lib/file-storage";
 import { readDocument, visionConfigured } from "@/lib/extract/vision";
 import { AR_PROMPT, buildArExtraction } from "@/lib/extract/ar";
@@ -22,7 +22,7 @@ const MAX_SIZE = 15 * 1024 * 1024;
  */
 export async function POST(req: NextRequest) {
   const user = await requireUser();
-  if (user.role !== "DOCTOR" && user.role !== "HOSPITAL" && !canRecordRefraction(user)) {
+  if (!canUploadClinical(user)) {
     return NextResponse.json({ error: "You do not have permission to read files." }, { status: 403 });
   }
   if (!visionConfigured()) {

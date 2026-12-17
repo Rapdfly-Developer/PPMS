@@ -58,6 +58,15 @@ function fmt12(t: string) {
   const [h, m] = t.split(":").map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
 }
+/** Short clock time for tight places: "9 AM", "4:30 PM". */
+const fmtShort = (t: string) => fmt12(t).replace(":00", "");
+/** "Mon to Sat" for days in a row, "Mon, Wed, Fri" otherwise; the week starts on Monday. */
+function weekdaysText(days: number[]) {
+  const order = [...new Set(days.map(d => (d + 6) % 7))].sort((a, b) => a - b);
+  const name = (i: number) => WEEKDAYS[(i + 1) % 7];
+  const inARow = order.length > 2 && order[order.length - 1] - order[0] === order.length - 1;
+  return inARow ? `${name(order[0])} to ${name(order[order.length - 1])}` : order.map(name).join(", ");
+}
 function toMins(t: string) { const [h, m] = t.split(":").map(Number); return h * 60 + m; }
 function slotsCount(s: string, e: string, m: number) { return Math.max(0, Math.floor((toMins(e) - toMins(s)) / m)); }
 function hospCode(name: string) { return name.split(/\s+/).map(w => w[0]).join("").toUpperCase().slice(0, 3); }
@@ -1512,49 +1521,68 @@ export function AvailabilityClient({
   const today        = new Date().getDay();
   const generatedNow = initialCalendarData.isGenerated;
   // Same source the walk-in and booking use: the generated calendar, else the template
-  const todaySlots   = generatedNow
-    ? (initialCalendarData.days[istTodayKey()]?.slots.length ?? 0)
-    : weekly.filter(s => s.weekday === today && s.status === "ACTIVE").length;
+  const todayDay      = initialCalendarData.days[istTodayKey()];
+  const todaySessions = generatedNow
+    ? (todayDay?.slots ?? []).map(x => ({ start: x.startTime, end: x.endTime, hospital: x.hospitalName }))
+    : weekly.filter(x => x.weekday === today && x.status === "ACTIVE").map(x => ({ start: x.startTime, end: x.endTime, hospital: x.hospital.name }));
+  todaySessions.sort((x, y) => x.start.localeCompare(y.start));
+
+  // The small line in each box
+  const leave       = todayDay?.leave;
+  const todayText   = leave ? (leave.type === "HALF_DAY" ? "Half day leave today" : "On leave today")
+    : todaySessions.map(x => `${fmtShort(x.start)} to ${fmtShort(x.end)}`).join(", ") || `No sessions on ${WEEKDAYS_FULL[today]}`;
+  const todayFull   = todaySessions.map(x => `${fmt12(x.start)} to ${fmt12(x.end)}, ${x.hospital}`).join("\n");
+  const slotsOff    = weekly.length - activeSlots;
+  const templateText = [weekdaysText(weekly.filter(x => x.status === "ACTIVE").map(x => x.weekday)), slotsOff > 0 && `${slotsOff} turned off`].filter(Boolean).join(", ") || "Not set up yet";
+  const hospText    = [...new Set(weekly.map(x => x.hospital.name))].join(", ") || "None in the template";
+  const monthDays   = Object.values(initialCalendarData.days);
+  const monthSlots  = monthDays.reduce((n, d) => n + d.slots.length, 0);
+  const leaveDays   = monthDays.filter(d => d.leave).length;
+  const monthText   = generatedNow
+    ? [`${monthSlots} session${monthSlots === 1 ? "" : "s"}`, leaveDays > 0 && `${leaveDays} leave day${leaveDays === 1 ? "" : "s"}`].filter(Boolean).join(", ")
+    : "Generate to fill calendar";
 
   const stats = [
-    { label: "Today's Sessions", value: todaySlots, sub: WEEKDAYS_FULL[today], teal: true },
-    { label: "Template Slots",   value: activeSlots, sub: `${weekly.length} total` },
-    { label: "Hospitals",        value: hospCount,   sub: "in template" },
-    { label: `${MONTHS[initialMonth - 1]} Status`, value: generatedNow ? "Ready" : "Pending", sub: generatedNow ? "Calendar generated" : "Generate to fill calendar" },
+    { label: "Today's Sessions", value: todaySessions.length, sub: todayText, full: todayFull || todayText, teal: true },
+    { label: "Template Slots",   value: activeSlots, sub: templateText, full: templateText },
+    { label: "Hospitals",        value: hospCount,   sub: hospText, full: hospText },
+    { label: `${MONTHS[initialMonth - 1]} Status`, value: generatedNow ? "Ready" : "Pending", sub: monthText, full: monthText },
   ];
 
   return (
     <div className="fade-in flex flex-col gap-5">
       {/* ── Hero ── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--color-primary-900)] via-[var(--color-primary-700)] to-[var(--color-primary-500)] px-5 sm:px-8 pt-7 pb-6 text-white shadow-lg">
-        <div className="pointer-events-none absolute -top-10 -right-10 h-48 w-48 rounded-full bg-white/5" />
-        <div className="pointer-events-none absolute -bottom-12 -right-20 h-64 w-64 rounded-full bg-white/5" />
-        <div className="pointer-events-none absolute top-4 right-32 h-16 w-16 rounded-full bg-white/5" />
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--color-primary-900)] via-[var(--color-primary-700)] to-[var(--color-primary-500)] px-4 sm:px-5 py-4 text-white shadow-sm">
+        <div className="pointer-events-none absolute -top-10 -right-10 h-32 w-32 rounded-full bg-white/5" />
+        <div className="pointer-events-none absolute -bottom-12 -right-12 h-40 w-40 rounded-full bg-white/5" />
 
-        <div className="relative flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-6">
+        <div className="relative flex items-start gap-3 sm:items-center sm:gap-6">
           <div className="flex-1 min-w-0">
-            <div className="inline-flex items-center gap-2 text-caption font-semibold uppercase tracking-widest text-white/50 mb-1.5">
-              <CalendarDays size={12} /> Template + Exceptions Model
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight leading-tight">My Availability</h1>
+              <span className="inline-flex items-center gap-1.5 text-caption font-medium text-white/70">
+                <CalendarDays size={12} /> Template + Exceptions Model
+              </span>
             </div>
-            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight leading-tight">My Availability</h1>
-            <p className="text-sm text-white/60 mt-1 max-w-lg">
+            <p className="text-caption text-white/70 mt-0.5">
               Set your weekly template once, generate entire months automatically. Edit only exceptions.
             </p>
           </div>
           <Link href="/settings?section=add-hospital&returnTo=/appointments/availability"
-            className="shrink-0 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white text-[#0F4039] text-sm font-bold shadow-lg shadow-black/20 hover:shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all duration-150">
-            <Plus size={15} strokeWidth={2.5} /> Add Hospital
+            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#0F4039] text-xs font-bold hover:bg-[var(--color-primary-50)] active:scale-[0.98] transition-all duration-150">
+            <Plus size={14} strokeWidth={2.5} /> Add Hospital
           </Link>
         </div>
 
         {/* Stats */}
-        <div className="relative grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 mt-6">
+        <div className="relative grid grid-cols-2 lg:grid-cols-4 gap-2 mt-3">
           {stats.map(c => (
-            <div key={c.label} className="rounded-2xl border border-white/10 px-4 py-3"
-              style={{ background: "rgba(255,255,255,0.07)", backdropFilter: "blur(12px)" }}>
-              <p className={`text-2xl font-bold tracking-tight tabular-nums ${c.teal ? "text-[#18D2C3]" : ""}`}>{c.value}</p>
-              <p className="text-caption font-semibold text-white/70 mt-1">{c.label}</p>
-              <p className="text-caption text-white/40">{c.sub}</p>
+            <div key={c.label} className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.08] px-3 py-2">
+              <p className={`shrink-0 text-lg font-bold leading-none tracking-tight tabular-nums ${c.teal ? "text-[#5EEAD4]" : ""}`}>{c.value}</p>
+              <div className="min-w-0 leading-tight">
+                <p className="truncate text-caption font-semibold text-white/90">{c.label}</p>
+                <p className="truncate text-caption text-white/65" title={c.full}>{c.sub}</p>
+              </div>
             </div>
           ))}
         </div>

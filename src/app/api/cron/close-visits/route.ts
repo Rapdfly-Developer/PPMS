@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { startOfDay, endOfDay, subDays } from "date-fns";
 import { closeEndedSessions } from "@/lib/sessionClose";
+import { remindUnfrozenOtNotes } from "@/lib/ot-notes-reminder";
 import { purgeDueAccountDeletions } from "@/lib/account-deletion";
 
 // Vercel Cron: runs daily at midnight (00:00 UTC).
@@ -22,6 +23,8 @@ export async function GET(req: Request) {
 
   /* ── 1. Close ended sessions (end of each doctor's schedule, not midnight) ── */
   await closeEndedSessions(true);
+  // OT notes still not frozen a day after the operation: their doctor is asked to freeze them
+  await remindUnfrozenOtNotes(true);
 
   /* ── 2. Auto-cancel no-show appointments ───────────────────────────── */
   // Find CONFIRMED or REQUESTED appointments from yesterday that have no linked visit

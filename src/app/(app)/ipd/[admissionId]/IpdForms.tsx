@@ -40,7 +40,8 @@ import {
   type FormContext, type ImplantData, type LogEntry, type NurseData, type OtNotesData, type PostOpData,
   type PostOpReview, type TreatmentData,
 } from "@/lib/ipd-forms";
-import { SurgeryInline } from "@/components/ui/SurgeryInline";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
+import { useUnsaved } from "./LeaveGuard";
 
 /* ── Shared types ──────────────────────────────────────────────────────── */
 
@@ -50,6 +51,8 @@ export interface FileInfo {
   status: string;
   admittedOn: string;
   surgeryDate: string | null;
+  surgeryLocked?: boolean;
+  canPrint?: boolean;
   shiftedToOtAt: string | null;
   ctx: FormContext;
   orders: { status?: string | null; id: string; testName: string; laterality: string | null; notes: string | null; resultRef: string | null; resultAt: string | null; createdAt: string; extraResultRefs: string | null; priority?: string; doctorNotes?: string | null }[];
@@ -65,6 +68,8 @@ export type NewLog = { text: string; kind: LogEntry["kind"]; meta?: Record<strin
 export interface FormProps<T> {
   value: T;
   change: (v: T) => void;
+  /** A change that is not the user's own edit, so leaving the file does not ask about it. */
+  adopt?: (f: (v: T) => T) => void;
   /** Save immediately (signatures, ticks that must not wait for auto-save). */
   saveNow: (v: T) => Promise<string | undefined>;
   editable: boolean;
@@ -253,7 +258,7 @@ function useLogger(addLog: FormProps<unknown>["addLog"]) {
 
 /* ── 1. Investigation reports ──────────────────────────────────────────── */
 
-export function InvestigationsForm({ f, ordering }: { f: FileInfo; ordering: boolean }) {
+export function InvestigationsForm({ f, ordering, readOnly = false, canReport = true }: { f: FileInfo; ordering: boolean; readOnly?: boolean; canReport?: boolean }) {
   // Every order for the patient by date, laid out like Investigations in Counselling
   const groups = useMemo(() => {
     const map = new Map<string, FileInfo["orders"]>();
@@ -263,7 +268,7 @@ export function InvestigationsForm({ f, ordering }: { f: FileInfo; ordering: boo
     }
     return [...map.entries()];
   }, [f.orders]);
-  const locked = f.status === "DISCHARGED";
+  const locked = readOnly || f.status === "DISCHARGED";
   const box = "min-w-0 rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-sunken)]/70 px-2.5 py-1.5 text-sm leading-snug";
   const priorityTone: Record<string, string> = {
     ROUTINE: "bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]",
@@ -320,7 +325,7 @@ export function InvestigationsForm({ f, ordering }: { f: FileInfo; ordering: boo
                       {prPill}
                       <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--color-ink-500)]"><Clock size={10} />Ordered {orderedAt}</span>
                       <div className="ml-auto flex shrink-0 items-center gap-1">
-                        {!locked ? <ReportUpload onUpload={(url) => attachIpdReport(f.id, o.id, url)} /> : <span className="text-xs text-[var(--color-ink-400)]">Pending</span>}
+                        {!locked && canReport ? <ReportUpload onUpload={(url) => attachIpdReport(f.id, o.id, url)} /> : <span className="text-xs text-[var(--color-ink-400)]">Pending</span>}
                       </div>
                     </div>
                   </div>
@@ -345,7 +350,7 @@ export function InvestigationsForm({ f, ordering }: { f: FileInfo; ordering: boo
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       <ReportFilesMenu
                         files={[{ ref: o.resultRef, at: o.resultAt, main: true }, ...parseExtraResults(o.extraResultRefs).map((x) => ({ ref: x.ref, at: x.at, main: false }))]}
-                        locked={locked}
+                        locked={locked || !canReport}
                         onView={(url) => window.open(url, "_blank", "noopener")}
                         onReplace={(url) => attachIpdReport(f.id, o.id, url)}
                         onAddMore={(url) => addIpdExtraReport(f.id, o.id, url)}
@@ -475,13 +480,18 @@ export function ImplantForm({ value: v, change, editable, f }: FormProps<Implant
 
 /* ── 3. Consents ───────────────────────────────────────────────────────── */
 
-export function ConsentsForm({ value: v, change, saveNow, editable, f }: FormProps<ConsentsData>) {
+export function ConsentsForm({ value: v, change, adopt, saveNow, editable, f }: FormProps<ConsentsData>) {
   const [error, setError] = useState("");
   const [busy, start] = useTransition();
   const items = v.items ?? [];
   const [tab, setTab] = useState<string>(items[0]?.id ?? "");
   const current = items.find((x) => x.id === tab) ?? items[0];
   const setItem = (c: ConsentItem) => change({ ...v, items: items.map((x) => (x.id === c.id ? c : x)) });
+  // Locking and unlocking are saved at once by their own buttons
+  const setLock = (id: string, p: Partial<ConsentItem>) => {
+    const f2 = (x: ConsentsData): ConsentsData => ({ ...x, items: (x.items ?? []).map((i) => (i.id === id ? { ...i, ...p } : i)) });
+    if (adopt) adopt(f2); else change(f2(v));
+  };
   const print = (c: ConsentItem) => start(async () => {
     if (editable) { const err = await saveNow(v); if (err) { setError(err); return; } }
     // A signed PDF prints from the browser's own viewer
@@ -519,7 +529,7 @@ export function ConsentsForm({ value: v, change, saveNow, editable, f }: FormPro
               <p className="text-micro font-bold uppercase tracking-[0.16em] text-[var(--color-primary-600)]">Consent</p>
               <p className="truncate text-sm font-semibold tracking-tight text-[var(--color-ink-900)]">{current.title}</p>
             </div>
-            <button type="button" disabled={busy} onClick={() => print(current)} className={btnG}><Printer size={12} /> Print</button>
+            {f.canPrint && <button type="button" disabled={busy} onClick={() => print(current)} className={btnG}><Printer size={12} /> Print</button>}
           </div>
           <div className="px-5 py-4">
             {current.signedFile
@@ -543,12 +553,12 @@ export function ConsentsForm({ value: v, change, saveNow, editable, f }: FormPro
           onUnlock={async (password) => {
             const r = await unlockIpdConsent(f.id, current.id, password);
             if (r.error) return r.error;
-            setItem({ ...current, frozen: false, unfrozen: r.unfrozen });
+            setLock(current.id, { frozen: false, unfrozen: r.unfrozen });
           }}
           onLock={async () => {
             const r = await lockIpdConsent(f.id, current.id);
             if (r.error) return r.error;
-            setItem({ ...current, frozen: true, unfrozen: undefined });
+            setLock(current.id, { frozen: true, unfrozen: undefined });
           }}
         />
       )}
@@ -904,7 +914,33 @@ export function EducationForm({ value: v, change, editable, canLog, addLog, log,
 }
 
 /** A list of education points: tick when explained, remove, and add a point. */
-function PointList({ points, onChange, editable, datesOf, noTick }: { points: EduPoint[]; onChange: (p: EduPoint[]) => void; editable: boolean; datesOf?: (text: string) => string; /** No explained tick (the OT procedure steps). */ noTick?: boolean }) {
+/** How a procedure step reads once the operation was aborted: done, aborted here, or not done. */
+const abortedRow = (i: number, at: number) => (i === at ? "border-red-300 bg-red-50 font-semibold text-red-800 ring-1 ring-red-200" : i > at ? "border-dashed border-[var(--color-border)] bg-transparent text-[var(--color-ink-400)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-700)]");
+function AbortTag({ i, at, reason }: { i: number; at: number; reason?: string }) {
+  if (i < at) return null;
+  if (i > at) return <span className="shrink-0 text-micro font-medium text-[var(--color-ink-400)]">Not done</span>;
+  return <span title={reason || undefined} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-micro font-bold text-white"><OctagonX size={11} /> Aborted here</span>;
+}
+
+/** The procedure steps with the one the operation was aborted at marked (the abort prompt). */
+export function AbortedSteps({ steps, at, reason }: { steps: string[]; at: number; reason: string }) {
+  return (
+    <ul className="space-y-1.5">
+      {steps.map((s, i) => (
+        <li key={i} data-aborted={i === at ? "" : undefined} className={`rounded-xl border px-3 py-1.5 text-[13px] leading-snug transition-colors ${abortedRow(i, at)}`}>
+          <span className="flex items-center gap-2">
+            <span className="w-5 shrink-0 text-right text-[12px] tabular-nums opacity-70">{i + 1}.</span>
+            <span className="min-w-0 flex-1">{s}</span>
+            <AbortTag i={i} at={at} />
+          </span>
+          {i === at && reason.trim() && <span className="mt-0.5 block pl-7 text-caption font-medium">Reason: {reason}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PointList({ points, onChange, editable, datesOf, noTick, abortedAt = -1, abortReason }: { /** The OT step the operation was aborted at. */ abortedAt?: number; abortReason?: string; points: EduPoint[]; onChange: (p: EduPoint[]) => void; editable: boolean; datesOf?: (text: string) => string; /** No explained tick (the OT procedure steps). */ noTick?: boolean }) {
   // One point at a time can be edited in place (pencil, then Enter or click away)
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
@@ -923,7 +959,7 @@ function PointList({ points, onChange, editable, datesOf, noTick }: { points: Ed
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } if (e.key === "Escape") setEditing(null); }}
               className="flex-1 min-w-0 rounded-xl border border-[var(--color-primary-300)] bg-white px-3.5 py-2 text-[13px] leading-snug text-[var(--color-ink-800)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-200)]" />
           ) : (
-            <div className={`flex-1 min-w-0 flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-[13px] leading-snug transition-colors ${p.done ? "border-emerald-200 bg-emerald-50/60 text-[var(--color-ink-800)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-700)] hover:border-[var(--color-primary-200)]"}`}>
+            <div className={`flex-1 min-w-0 flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-[13px] leading-snug transition-colors ${abortedAt >= 0 ? abortedRow(i, abortedAt) : p.done ? "border-emerald-200 bg-emerald-50/60 text-[var(--color-ink-800)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-700)] hover:border-[var(--color-primary-200)]"}`}>
               {/* Only the circle ticks the point */}
               {!noTick && <button type="button" role="checkbox" aria-checked={p.done} aria-label={`Point ${i + 1} explained`} disabled={!editable}
                 onClick={() => onChange(points.map((x, j) => (j === i ? { ...x, done: !x.done } : x)))}
@@ -935,6 +971,7 @@ function PointList({ points, onChange, editable, datesOf, noTick }: { points: Ed
               <span className="w-5 shrink-0 text-right text-[12px] font-semibold tabular-nums text-[var(--color-ink-400)]">{i + 1}.</span>
               {/* The text opens for editing */}
               <span className={`min-w-0 flex-1 ${editable ? "cursor-text" : ""}`} onClick={editable ? () => { setEditing(i); setDraft(p.text); } : undefined}>{datesOf ? datesOf(p.text) : p.text}</span>
+              {abortedAt >= 0 && <AbortTag i={i} at={abortedAt} reason={abortReason} />}
             </div>
           )}
           {editable && editing !== i && (
@@ -1114,7 +1151,7 @@ function EducationStageEditor({ stage, s, set, editable, f, onPrint }: {
             <p className="text-micro font-bold uppercase tracking-[0.16em] text-[var(--color-primary-600)]">{stageText}</p>
             <h3 className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold tracking-tight text-[var(--color-ink-900)]">
               {f.ctx.surgery
-                ? <SurgeryInline className="truncate" eye={f.ctx.eye} surgery={f.ctx.surgery} anaesthesia={f.ctx.anaesthesia} />
+                ? <SurgeryChip eye={f.ctx.eye} surgery={f.ctx.surgery} anaesthesia={f.ctx.anaesthesia} />
                 : <span className="truncate">{s.preset || "Education"}</span>}
               {custom && <span className="shrink-0 rounded-full bg-[var(--color-primary-50)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--color-primary-700)] ring-1 ring-[var(--color-primary-100)]">{s.preset.replace(`${surgerySet.label} · `, "")}</span>}
             </h3>
@@ -1485,7 +1522,7 @@ function ScrollStrip({ children, sync }: { children: React.ReactNode; sync: Stri
 }
 
 
-export function TreatmentForm({ value: v, change, editable, canLog, addLog, removeDose, noteStop, log, f, doseFirst = {} }: FormProps<TreatmentData> & { doseFirst?: Record<string, string> }) {
+export function TreatmentForm({ value: v, change, saveNow, editable, canLog, addLog, removeDose, noteStop, log, f, doseFirst = {} }: FormProps<TreatmentData> & { doseFirst?: Record<string, string> }) {
   const { run, pending, error } = useLogger(addLog);
   const drugs = (v.drugs ?? []).map((d, i) => ({ ...d, id: d.id ?? `d${i}` }));
   const active = drugs.filter((d) => !d.stopped);
@@ -1500,8 +1537,8 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
   const confirmStop = () => {
     if (!stopping || reasons.length === 0) return;
     const reason = reasons.join(", ");
-    patch(stopping.id, { stopped: true, stoppedBy: f.me, stoppedAt: new Date().toISOString(), stoppedReason: reason });
-    void noteStop?.(`${[eyeOf(stopping), stopping.name, stopping.dose, stopping.frequency].filter(Boolean).join(" ")} (reason: ${reason})`);
+    const label = `${[eyeOf(stopping), stopping.name, stopping.dose, stopping.frequency].filter(Boolean).join(" ")} (reason: ${reason})`;
+    patch(stopping.id, { stopped: true, stoppedBy: f.me, stoppedAt: new Date().toISOString(), stoppedReason: reason }, () => noteStop?.(label));
     setStopping(null);
   };
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -1514,7 +1551,15 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
     run({ text: `${d.name} ${d.dose}${eyeOf(d) ? ` ${eyeOf(d)}` : ""} given${slot ? ` (${slot} dose${date !== today ? `, ${date}` : ""})` : ""}`, kind: "dose", meta: { drugId: d.id, slot: slot || "SOS", date } });
 
   const slotIcon = (s: string) => { const h = parseInt(s, 10); return h < 11 ? <Sunrise size={11} /> : h < 17 ? <Sun size={11} /> : h < 20 ? <Sunset size={11} /> : <Moon size={11} />; };
-  const patch = (id: string, p: Partial<DrugOrder>) => change({ ...v, drugs: drugs.map((x) => (x.id === id ? { ...x, ...p } : x)) });
+  // Stop and Resume are saved (and logged in the history) at once
+  const patch = (id: string, p: Partial<DrugOrder>, then?: () => Promise<string | undefined> | undefined) => {
+    const next = { ...v, drugs: drugs.map((x) => (x.id === id ? { ...x, ...p } : x)) };
+    change(next);
+    startUndo(async () => {
+      try { setUndoErr((await saveNow(next)) ?? (await then?.()) ?? ""); }
+      catch { setUndoErr("Could not save. Check the connection."); }
+    });
+  };
   const dayLabel = (iso: string) => {
     const d = format(new Date(iso), "yyyy-MM-dd");
     const t = format(new Date(), "yyyy-MM-dd");
@@ -1623,14 +1668,23 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
   const totalGiven = running.reduce((n, d) => n + scheduleFor(d.frequency).filter((s) => givenToday(d.id, s)).length, 0);
 
   // History: what was recorded, plus every dose whose time passed without being given (skipped)
-  type HistoryItem = { at: string; by: string; text: string; kind?: string; missed?: boolean };
+  type HistoryItem = { at: string; by: string; text: string; kind?: string; missed?: boolean; action?: string; noTime?: boolean };
+  // Medicines on the chart since admission, and changes made before they were logged, are read from the orders themselves
+  const loggedAs = (id: string, action: string) => log.some((e) => e.kind === "drug" && e.meta?.drugId === id && e.meta?.action === action);
+  const orderEvents: HistoryItem[] = drugs.flatMap((d) => {
+    const label = [eyeOf(d), d.name, d.dose, d.frequency].filter(Boolean).join(" ");
+    const out: HistoryItem[] = [];
+    if (d.start && d.start <= today && !loggedAs(d.id, "add")) out.push({ at: `${d.start}T00:00:00+05:30`, by: d.orderedBy || "Ordered", text: `${label} started`, kind: "drug", action: "add", noTime: true });
+    if (d.stopped && d.stoppedAt && !loggedAs(d.id, "stop")) out.push({ at: d.stoppedAt, by: d.stoppedBy ?? "", text: `${label} stopped${d.stoppedReason ? ` (reason: ${d.stoppedReason})` : ""}`, kind: "drug", action: "stop" });
+    return out;
+  });
   const missedDoses: HistoryItem[] = drugs.flatMap((d) => scheduleFor(d.frequency).flatMap((slot) => daysOf(d).flatMap((date) => {
     const at = Date.parse(`${date}T${slot}:00+05:30`);
     if (Number.isNaN(at) || at >= Date.now() || givenOn(d.id, slot, date)) return [];
     if (d.stopped && d.stoppedAt && at >= Date.parse(d.stoppedAt)) return [];
     return [{ at: new Date(at).toISOString(), by: "Skipped", kind: "dose", missed: true, text: `${d.name} ${d.dose}${eyeOf(d) ? ` ${eyeOf(d)}` : ""} not given (${slot} dose)` }];
   })));
-  const history: HistoryItem[] = [...log, ...missedDoses].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const history: HistoryItem[] = [...orderEvents, ...log.map((e) => ({ ...e, action: e.meta?.action as string | undefined })), ...missedDoses].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const groups: { label: string; items: HistoryItem[] }[] = [];
   [...history].reverse().forEach((e) => {
     const label = dayLabel(e.at);
@@ -1703,8 +1757,9 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                 <table className="border-separate border-spacing-0 border-l border-t border-[var(--color-ink-200)] text-xs">
                   <thead className="sticky top-0 z-20">
                     <tr>
-                      <th className={`${gridCell} sticky left-0 z-30 w-[15rem] min-w-[15rem] bg-[var(--color-primary-50)] px-3 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>Medication</th>
-                      <th className={`${gridCell} sticky left-[15rem] z-30 w-[5.5rem] min-w-[5.5rem] bg-[var(--color-primary-50)] px-2 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>Time</th>
+                      <th className={`${gridCell} sticky left-0 z-30 w-[2.75rem] min-w-[2.75rem] bg-[var(--color-primary-50)] px-1 py-2 text-center text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>No.</th>
+                      <th className={`${gridCell} sticky left-[2.75rem] z-30 w-[15rem] min-w-[15rem] bg-[var(--color-primary-50)] px-3 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>Medication</th>
+                      <th className={`${gridCell} sticky left-[17.75rem] z-30 w-[5.5rem] min-w-[5.5rem] bg-[var(--color-primary-50)] px-2 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-ink-700)]`}>Time</th>
                       {dates.map((k) => {
                         const [wd, rest = ""] = dayDate(k, false).split(", ");
                         return (
@@ -1717,7 +1772,10 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                     </tr>
                   </thead>
                   <tbody>
-                    {drugs.map((d) => {
+                    {drugs.map((d, di) => {
+                      // Every other medicine is shaded across all its rows (solid, as the first columns stay put while scrolling)
+                      const band = di % 2 ? "bg-slate-100" : "bg-white";
+                      const todayBand = di % 2 ? "bg-[var(--color-primary-100)]" : "bg-[var(--color-primary-50)]";
                       const sl = scheduleFor(d.frequency);
                       const cells = sl.flatMap((x) => daysOf(d).map((k) => cellOf(d, k, x)));
                       const given = cells.filter((c) => c.kind === "given").length;
@@ -1725,7 +1783,9 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                       const rg = drugRange(d);
                       const rows = sl.length === 0 ? [""] : sl;
                       const medCell = (
-                        <td rowSpan={rows.length} className={`${gridCell} sticky left-0 z-10 w-[15rem] min-w-[15rem] bg-white px-3 py-2 align-top`}>
+                        <>
+                        <td rowSpan={rows.length} className={`${gridCell} sticky left-0 z-10 w-[2.75rem] min-w-[2.75rem] ${band} px-1 py-2 text-center align-top text-[12.5px] font-bold tabular-nums text-[var(--color-ink-700)]`}>{di + 1}</td>
+                        <td rowSpan={rows.length} className={`${gridCell} sticky left-[2.75rem] z-10 w-[15rem] min-w-[15rem] ${band} px-3 py-2 align-top`}>
                           <p className={`text-[12.5px] font-bold leading-snug text-[var(--color-ink-900)] ${d.stopped ? "line-through opacity-60" : ""}`}>
                             {eyeOf(d) && <span className="mr-1 font-extrabold text-[var(--color-primary-700)]">{eyeOf(d)}</span>}{d.name}
                           </p>
@@ -1734,21 +1794,22 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                           {sl.length > 0 && <p className="text-[11px] text-[var(--color-ink-500)]">{given} given{missed > 0 && <span className="text-red-500">, {missed} missed</span>}</p>}
                           {d.stopped && <p className="text-[11px] text-[var(--color-ink-500)]">Stopped{d.stoppedReason ? `: ${d.stoppedReason}` : ""}</p>}
                         </td>
+                        </>
                       );
                       return (
                         <Fragment key={d.id}>
                           {rows.map((x, ri) => (
                             <tr key={x || "sos"}>
                               {ri === 0 && medCell}
-                              <td className={`${gridCell} sticky left-[15rem] z-10 w-[5.5rem] min-w-[5.5rem] bg-white px-2 py-1.5 text-[11.5px] font-semibold text-[var(--color-ink-700)]`}>
+                              <td className={`${gridCell} sticky left-[17.75rem] z-10 w-[5.5rem] min-w-[5.5rem] ${band} px-2 py-1.5 text-[11.5px] font-semibold text-[var(--color-ink-700)]`}>
                                 {x ? <span className="inline-flex items-center gap-1.5">{slotIcon(x)}{x}</span> : "As needed"}
                               </td>
                               {dates.map((k) => {
                                 if (!x) {
                                   const n = doses.filter((e) => e.meta?.drugId === d.id && e.meta?.slot === "SOS" && e.meta?.date === k).length;
-                                  return <td key={k} className={`${gridCell} h-10 text-center text-[12px] font-bold text-emerald-600 ${k === today ? "bg-[var(--color-primary-50)]/60" : ""}`}>{n > 0 ? n : ""}</td>;
+                                  return <td key={k} className={`${gridCell} h-10 text-center text-[12px] font-bold text-emerald-600 ${k === today ? todayBand : band}`}>{n > 0 ? n : ""}</td>;
                                 }
-                                return <td key={k} className={`${gridCell} h-10 ${k === today ? "bg-[var(--color-primary-50)]/60" : ""}`}><div className="grid place-items-center">{symbol(cellOf(d, k, x), x)}</div></td>;
+                                return <td key={k} className={`${gridCell} h-10 ${k === today ? todayBand : band}`}><div className="grid place-items-center">{symbol(cellOf(d, k, x), x)}</div></td>;
                               })}
                             </tr>
                           ))}
@@ -1950,9 +2011,9 @@ export function TreatmentForm({ value: v, change, editable, canLog, addLog, remo
                 <ul className="relative ml-2 space-y-2 border-l-2 border-dotted border-[var(--color-primary-200)] pl-5">
                   {g.items.map((e, i) => (
                     <li key={i} className="relative flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                      <span className={`absolute -left-[29px] grid h-5 w-5 place-items-center rounded-full ring-2 ring-white ${e.missed ? "bg-[var(--color-ink-100)] text-red-400" : e.kind === "dose" ? "bg-emerald-400 text-white" : "bg-[var(--color-ink-200)] text-white"}`}>{e.missed ? <X size={11} strokeWidth={3} /> : <Check size={11} strokeWidth={3} />}</span>
-                      <span className="w-16 shrink-0 text-xs font-semibold tabular-nums text-[var(--color-ink-400)]">{time(e.at)}</span>
-                      <span className={e.missed ? "text-[var(--color-ink-500)]" : "text-[var(--color-ink-800)]"}>{e.text}</span>
+                      <span className={`absolute -left-[29px] grid h-5 w-5 place-items-center rounded-full ring-2 ring-white ${e.missed ? "bg-[var(--color-ink-100)] text-red-400" : e.kind === "dose" ? "bg-emerald-400 text-white" : e.action === "stop" || e.action === "remove" ? "bg-red-400 text-white" : e.action === "add" || e.action === "resume" || e.action === "change" ? "bg-sky-400 text-white" : e.action === "undo" ? "bg-amber-400 text-white" : "bg-[var(--color-ink-200)] text-white"}`}>{e.missed ? <X size={11} strokeWidth={3} /> : e.action === "stop" || e.action === "remove" ? <Minus size={11} strokeWidth={3} /> : e.action === "add" ? <Plus size={11} strokeWidth={3} /> : e.action === "change" ? <Pencil size={10} /> : e.action === "undo" || e.action === "resume" ? <RotateCcw size={10} strokeWidth={3} /> : <Check size={11} strokeWidth={3} />}</span>
+                      <span className="w-16 shrink-0 text-xs font-semibold tabular-nums text-[var(--color-ink-400)]">{e.noTime ? "-" : time(e.at)}</span>
+                      <span className={e.action === "undone" ? "text-[var(--color-ink-400)] line-through" : e.missed ? "text-[var(--color-ink-500)]" : "text-[var(--color-ink-800)]"}>{e.text}</span>
                       <span className={`rounded-full px-2 py-px text-[10.5px] ${e.missed ? "bg-[var(--color-surface-sunken)] font-medium text-red-500" : "bg-rose-50 font-medium text-rose-600"}`}>{e.by}</span>
                     </li>
                   ))}
@@ -2019,7 +2080,7 @@ function checkOrders(
 /** Filled in by the Normal tick on the vitals. */
 const NORMAL_NURSE_VITALS: Record<string, string> = { bp: WNR, pulse: WNR, temp: WNR, spo2: WNR, rbs: WNR, pain: WNR };
 
-export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment, education }: FormProps<NurseData> & { treatment?: TreatmentData; education?: EducationData }) {
+export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment, education, onTyping }: FormProps<NurseData> & { treatment?: TreatmentData; education?: EducationData; /** Called once a note has something typed that is not saved yet. */ onTyping?: () => void }) {
   const entries = v.entries ?? [];
   const stampNow = () => format(new Date(), "yyyy-MM-dd'T'HH:mm");
   const [open, setOpen] = useState(false);
@@ -2037,7 +2098,12 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
   const dayTime = (iso: string) => `${format(new Date(iso), "d MMM yyyy, EEE")} · ${format(new Date(iso), "h:mm a")}`;
   const hasData = Object.values(vit).some((x) => x.trim()) || note.trim();
 
+  // The note as it was opened, to know whether anything was changed
+  const [opened, setOpened] = useState("");
+  const noteState = (x: { vit: Record<string, string>; orders: string; note: string }) => JSON.stringify([x.vit, x.orders, x.note]);
+
   const begin = (e?: NurseEntry) => {
+    setOpened(noteState({ vit: e?.vitals ?? {}, orders: e?.ordersFollowed ?? "NA", note: e?.note ?? "" }));
     setEditId(e?.id ?? null);
     setVit(e?.vitals ?? {});
     setStamp(e ? format(new Date(e.at), "yyyy-MM-dd'T'HH:mm") : stampNow());
@@ -2046,7 +2112,7 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
     setError("");
     setOpen(true);
   };
-  const save = () => start(async () => {
+  const persist = async () => {
     const now = new Date().toISOString();
     // The time the note is for (now unless changed); never in the future
     // The time is a timestamp: a new note is stamped when it is saved, an edited note keeps its original time
@@ -2058,9 +2124,13 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
     const next = { ...v, entries: editId ? entries.map((x) => (x.id === editId ? entry : x)) : [entry, ...entries] };
     change(next);
     const err = await saveNow(next);
-    if (err) { setError(err); return; }
+    if (err) { setError(err); return err; }
     setOpen(false); setEditId(null);
-  });
+  };
+  const save = () => start(async () => { await persist(); });
+  const typing = open && !!hasData && noteState({ vit, orders, note }) !== opened;
+  useUnsaved({ label: "Nurse note", dirty: () => typing, save: persist });
+  useEffect(() => { if (typing) onTyping?.(); }, [typing]); // eslint-disable-line react-hooks/exhaustive-deps
   const legacy = log.filter((e) => e.kind === "vitals" || e.kind === "note" || !e.kind);
 
   return (
@@ -2175,7 +2245,7 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
       })()}
       <ErrorText text={error} />
 
-      {open && (
+      {open && canLog && (
         <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
           <div className="px-4 py-3">
             <div className="mb-2 flex items-center justify-between gap-3">
@@ -2289,7 +2359,7 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
 
 /* ── 8. Draft OT notes ─────────────────────────────────────────────────── */
 
-export function OtNotesForm({ value: v, change, editable, template, f }: FormProps<OtNotesData> & { template: string[] }) {
+export function OtNotesForm({ value: v, change, adopt, editable, template, f, abortedAt = -1, abortReason }: FormProps<OtNotesData> & { template: string[]; /** The step the operation was aborted at. */ abortedAt?: number; abortReason?: string }) {
   const set = (k: keyof OtNotesData, x: string) => change({ ...v, [k]: x });
   const [teamEdit, setTeamEdit] = useState(false);
   // Findings, events and instructions: three cards that open on click, with keywords for this kind of surgery
@@ -2334,7 +2404,9 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
   // Procedure, implant and surgeon are fixed: they always follow the file
   const fixed = { procedure: f.ctx.surgery ?? v.procedure, implant: f.ctx.implant ?? v.implant, surgeon: f.ctx.doctor || v.surgeon };
   useEffect(() => {
-    if (editable && (v.procedure !== fixed.procedure || v.implant !== fixed.implant || v.surgeon !== fixed.surgeon)) change({ ...v, ...fixed });
+    if (editable && (v.procedure !== fixed.procedure || v.implant !== fixed.implant || v.surgeon !== fixed.surgeon)) {
+      if (adopt) adopt((x) => ({ ...x, ...fixed })); else change({ ...v, ...fixed });
+    }
   }, [editable, v, fixed.procedure, fixed.implant, fixed.surgeon]); // eslint-disable-line react-hooks/exhaustive-deps
   const setStep = (i: number, x: string) => change({ ...v, steps: v.steps.map((s, j) => (j === i ? x : s)) });
   // Drag a step by its handle (pointer events, so it works with mouse and touch)
@@ -2396,10 +2468,10 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
               </div>
             </div>
           ) : (
-            <p className={`text-lg font-bold leading-snug tracking-tight text-[var(--color-ink-900)] sm:text-xl ${teamEdit ? "cursor-pointer rounded-lg ring-1 ring-dashed ring-[var(--color-primary-200)] hover:bg-white/70" : ""}`}
-              onClick={teamEdit ? openSurgeryEdit : undefined} title={teamEdit ? "Click to edit the surgery details (changes them everywhere in the system)" : undefined}>
+            <p className={`text-lg font-bold leading-snug tracking-tight text-[var(--color-ink-900)] sm:text-xl ${teamEdit && !f.surgeryLocked ? "cursor-pointer rounded-lg ring-1 ring-dashed ring-[var(--color-primary-200)] hover:bg-white/70" : ""}`}
+              onClick={teamEdit && !f.surgeryLocked ? openSurgeryEdit : undefined} title={!teamEdit ? undefined : f.surgeryLocked ? "The operation has begun, so the surgery details are locked" : "Click to edit the surgery details (changes them everywhere in the system)"}>
               {fixed.procedure
-                ? <SurgeryInline eye={v.eye || f.ctx.eye} surgery={fixed.procedure} implant={fixed.implant} anaesthesia={v.anaesthesia || f.ctx.anaesthesia} />
+                ? <SurgeryChip size="lg" eye={v.eye || f.ctx.eye} surgery={fixed.procedure} implant={fixed.implant} anaesthesia={v.anaesthesia || f.ctx.anaesthesia} />
                 : <span className="text-[var(--color-ink-300)]">-</span>}
             </p>
           )}
@@ -2434,7 +2506,7 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
         </dl>
       </section>
       {surgeryEdit === "warn" && (
-        <ConfirmDialog title="Edit the surgery details?" message="These details belong to the whole patient file. Changing the surgery, eye, implant or anaesthesia here will change them everywhere in the system: the file banner, Counselling, the OT list and the printed documents."
+        <ConfirmDialog title="Edit the surgery details?" message={`These details belong to the whole patient file. Changing the surgery, eye, implant or anaesthesia here will change them everywhere in the system: the file banner, Counselling, the OT list and the printed documents.${f.status === "IN_OT" ? " Every form then has to be verified in OT again." : ""}`}
           confirmLabel="Yes, edit" onConfirm={() => setSurgeryEdit("edit")} onCancel={() => setSurgeryEdit(null)} />
       )}
       {/* Procedure steps: the same look and actions as the Patient Education points */}
@@ -2446,7 +2518,7 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
               <p className="text-micro font-bold uppercase tracking-[0.16em] text-[var(--color-primary-600)]">Procedure steps</p>
               <h3 className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold tracking-tight text-[var(--color-ink-900)]">
                 {fixed.procedure
-                  ? <SurgeryInline className="truncate" eye={v.eye || f.ctx.eye} surgery={fixed.procedure} anaesthesia={v.anaesthesia || f.ctx.anaesthesia} />
+                  ? <SurgeryChip eye={v.eye || f.ctx.eye} surgery={fixed.procedure} anaesthesia={v.anaesthesia || f.ctx.anaesthesia} />
                   : <span className="truncate">Procedure</span>}
               </h3>
             </div>
@@ -2460,7 +2532,7 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
         </div>
         <div className="px-4 py-4">
           {v.steps.length === 0 && !editable && <p className="text-sm italic text-[var(--color-ink-400)]">No steps.</p>}
-          <PointList noTick editable={editable} points={v.steps.map((text) => ({ text, done: false }))}
+          <PointList noTick abortedAt={abortedAt} abortReason={abortReason} editable={editable} points={v.steps.map((text) => ({ text, done: false }))}
             onChange={(pts) => change({ ...v, steps: pts.map((x) => x.text) })} />
           {editable && <AddLine label="Add a step" placeholder="Type a step, then Enter" onAdd={(text) => change({ ...v, steps: [...v.steps, text] })} />}
         </div>
@@ -2522,7 +2594,7 @@ export function OtNotesForm({ value: v, change, editable, template, f }: FormPro
 
 /* ── 9. Draft post-op notes (daily review) ─────────────────────────────── */
 
-export function PostOpForm({ value: v, change, editable, f }: FormProps<PostOpData>) {
+export function PostOpForm({ value: v, change, saveNow, editable, f }: FormProps<PostOpData>) {
   const reviews = v.reviews ?? [];
   const base = f.surgeryDate ?? f.shiftedToOtAt;
   const podFor = (date: string) => {
@@ -2542,15 +2614,23 @@ export function PostOpForm({ value: v, change, editable, f }: FormProps<PostOpDa
     });
     setIsNew(true);
   };
-  const save = () => {
-    if (!draft) return;
+  const persist = async () => {
+    if (!draft) return undefined;
     const r = isNew ? draft : { ...draft, by: f.me, editedAt: new Date().toISOString() };
-    change({ ...v, reviews: isNew ? [r, ...reviews] : reviews.map((x) => (x.id === r.id ? r : x)) });
+    const next = { ...v, reviews: isNew ? [r, ...reviews] : reviews.map((x) => (x.id === r.id ? r : x)) };
+    change(next);
     setDraft(null);
+    return saveNow(next);
   };
+  const save = () => { persist().catch(() => {}); }; // not sent: the form's auto-save tries again
   const set = (k: keyof PostOpReview, x: string) => setDraft((d) => (d ? { ...d, [k]: x } : d));
   const when = (r: PostOpReview) => `${format(new Date(r.at ?? `${r.date}T00:00:00`), "d MMM yyyy, EEE")}${r.at ? ` · ${format(new Date(r.at), "h:mm a")}` : ""}`;
   const hasData = !!draft && [draft.vaRe, draft.vaLe, draft.iopRe, draft.iopLe, draft.lids, draft.conjunctiva, draft.cornea, draft.ac, draft.pupil, draft.lens, draft.fundus, draft.complaints, draft.plan].some((x) => x.trim());
+  useUnsaved({
+    label: "Post-op note",
+    dirty: () => hasData && (isNew || JSON.stringify(draft) !== JSON.stringify(reviews.find((x) => x.id === draft?.id))),
+    save: persist,
+  });
 
   return (
     <div className="space-y-3">

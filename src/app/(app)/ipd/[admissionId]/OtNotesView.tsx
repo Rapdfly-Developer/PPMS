@@ -4,7 +4,7 @@
 // shows the copy added to the IPD file (read-only there).
 import { format } from "date-fns";
 import { AlertTriangle, CheckCircle2, OctagonX } from "lucide-react";
-import { isOtNotesCopy, type OtNotesCopy } from "@/lib/ot";
+import { abortStepText, abortedStep, followStep, isOtNotesCopy, type OtNotesCopy } from "@/lib/ot";
 import type { OtNotesData } from "@/lib/ipd-forms";
 import { OtNotesForm, type FileInfo } from "./IpdForms";
 
@@ -20,7 +20,7 @@ export function OtResultBanner({ value }: { value: OtNotesCopy }) {
       {value.result === "ABORTED" && value.abort ? (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
           <p className="flex items-center gap-1.5 font-semibold"><OctagonX size={14} /> Operation aborted</p>
-          <p className="mt-1">At <b>{t(value.abort.at)}</b> · at step: <b>{value.abort.step || "-"}</b></p>
+          <p className="mt-1">At <b>{t(value.abort.at)}</b> · at step: <b>{abortStepText(value.abort, abortedStep(value))}</b></p>
           <p className="mt-0.5">Reason: {value.abort.reason || "-"}{value.abort.by ? ` · by ${value.abort.by}` : ""}</p>
         </div>
       ) : value.result === "EVENTFUL" && value.event ? (
@@ -48,27 +48,33 @@ export function OtResultBanner({ value }: { value: OtNotesCopy }) {
   );
 }
 
-export function OtNotesView({ value, f, editable = false, onChange, template }: {
+export function OtNotesView({ value, f, editable = false, onChange, onAdopt, template }: {
   value: OtNotesCopy | OtNotesData | null | undefined;
   f: FileInfo;
   editable?: boolean;
   onChange?: (v: OtNotesCopy) => void;
+  /** A change that is not the user's own edit (the surgery following the file). */
+  onAdopt?: (v: OtNotesCopy) => void;
   template?: string[];
 }) {
   if (!value) return <p className="text-sm italic text-[var(--color-ink-400)]">No OT notes yet.</p>;
   const copy = value as OtNotesCopy;
+  const at = isOtNotesCopy(value) ? abortedStep(value) : -1;
   return (
     <div className="space-y-3">
       {isOtNotesCopy(value) && <OtResultBanner value={value} />}
       <OtNotesForm
         value={copy}
-        change={(v) => onChange?.({ ...copy, ...v })}
+        change={(v) => onChange?.({ ...copy, ...v, ...(copy.abort ? { abort: { ...copy.abort, stepNo: followStep(copy.steps ?? [], v.steps ?? [], at) } } : {}) })}
+        adopt={onAdopt ? (g) => onAdopt({ ...copy, ...g(copy) }) : undefined}
         saveNow={async () => undefined}
         editable={editable}
         canLog={false}
         addLog={async () => undefined}
         log={[]}
         f={f}
+        abortedAt={at}
+        abortReason={copy.abort?.reason}
         template={template ?? copy.steps ?? []}
       />
     </div>

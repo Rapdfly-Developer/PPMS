@@ -10,7 +10,7 @@ import { dietMatrix, dietStory, eduMedText, pointWithDates, postStage, type Cons
 import { hasCounsellingImplant, implantFieldsFor, type CounsellingImplant } from "@/lib/counselling-sheets";
 import { implantGroup } from "@/lib/counselling";
 import type { PaymentDoc } from "@/lib/counselling";
-import { SurgeryInline } from "@/components/ui/SurgeryInline";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 
 /* ── Print pop-up: tick what to print, then Print ───────────────────────── */
 
@@ -147,12 +147,7 @@ export function CounsellingOverview(p: {
       <div className="space-y-4">
         <Block label="Surgery" icon={<Scissors size={12} className={iconCls} />}>
           <KV label="Surgery" value={
-            // As in the patient banner: eye badge, bold name, anaesthesia in italics
-            <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              {p.laterality && <span className="rounded-full bg-[var(--color-primary-600)] px-2 py-0.5 text-micro font-bold text-white">{p.laterality}</span>}
-              <span className="font-semibold text-[var(--color-ink-900)]">{p.surgery}</span>
-              {p.anaesthesia && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="italic text-[var(--color-ink-500)]">{p.anaesthesia}</span></>}
-            </span>} />
+            <SurgeryChip eye={p.laterality} surgery={p.surgery} anaesthesia={p.anaesthesia} />} />
           <KV label="Surgery notes" value={p.surgeryNotes} />
           <KV label="Type of implant" value={p.implant} />
           <KV label="Tentative date" value={p.dateOfSurgery ? day(p.dateOfSurgery) : ""} />
@@ -186,7 +181,7 @@ export function CounsellingOverview(p: {
           {p.admitAt && (
             <div className="mt-2 flex items-center gap-2 rounded-xl border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] px-3 py-2">
               <CalendarClock size={14} className="shrink-0 text-[var(--color-primary-700)]" />
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-primary-700)]">Admission</span>
+              <span className="text-[12.5px] font-bold uppercase tracking-wider text-[var(--color-primary-700)]">Admission</span>
               <span className="text-sm font-bold text-[var(--color-ink-900)]">{p.admitAt}</span>
             </div>
           )}
@@ -291,10 +286,10 @@ export function CounsellingOverview(p: {
                     <table className="w-full border-collapse text-caption">
                       <thead>
                         <tr className="bg-[var(--color-surface-sunken)]">
-                          <th className="sticky left-0 bg-[var(--color-surface-sunken)] px-3 py-1.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Meal plan</th>
+                          <th className="sticky left-0 bg-[var(--color-surface-sunken)] px-3 py-1.5 text-left text-[12.5px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Meal plan</th>
                           {matrix.cols.map((col) => (
-                            <th key={col.key} className={`whitespace-nowrap px-3 py-1.5 text-left text-[10.5px] font-bold uppercase tracking-wider ${col.surgery ? "text-[var(--color-primary-700)]" : "text-[var(--color-ink-500)]"}`}>
-                              {col.label}{col.surgery && <span className="ml-1 text-[9px]">DOS</span>}
+                            <th key={col.key} className={`whitespace-nowrap px-3 py-1.5 text-left text-[12.5px] font-bold uppercase tracking-wider ${col.surgery ? "text-[var(--color-primary-700)]" : "text-[var(--color-ink-500)]"}`}>
+                              {col.label}{col.surgery && <span className="ml-1 text-[11px]">DOS</span>}
                             </th>
                           ))}
                         </tr>
@@ -306,7 +301,7 @@ export function CounsellingOverview(p: {
                             {r.cells.map((cell, i) => (
                               <td key={i} className={`min-w-[110px] px-3 py-1.5 align-top leading-snug ${matrix.cols[i].surgery ? "bg-[var(--color-primary-50)]/50" : ""}`}>
                                 {cell
-                                  ? <><span className="block font-medium text-[var(--color-ink-900)]">{cell.diet}</span>{cell.time && <span className="block text-[11px] tabular-nums text-[var(--color-ink-400)]">{cell.time}</span>}</>
+                                  ? <><span className="block font-medium text-[var(--color-ink-900)]">{cell.diet}</span>{cell.time && <span className="block text-[13px] tabular-nums text-[var(--color-ink-400)]">{cell.time}</span>}</>
                                   : <span className="text-[var(--color-ink-300)]">-</span>}
                               </td>
                             ))}
@@ -351,5 +346,5 @@ export function CounsellingOverview(p: {
     );
   }
 
-  return <Card className="px-5 py-4">{body}</Card>;
+  return <Card className="summary-text px-5 py-4">{body}</Card>;
 }

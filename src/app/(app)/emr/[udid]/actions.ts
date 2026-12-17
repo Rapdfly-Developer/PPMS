@@ -5,6 +5,7 @@ import { requireAnyPermission, requireRole, requireUser, userCan } from "@/lib/r
 import { getStaffHospitalId } from "@/lib/booking-scope";
 import { patientRecordScope, visitRecordScope } from "@/lib/patient-access";
 import { revalidatePath } from "next/cache";
+import { EYE_NEEDED, isSurgeryEye } from "@/lib/surgery-eye";
 import { after } from "next/server";
 import { createNotification } from "@/lib/notify";
 import { writeAudit } from "@/lib/audit";
@@ -17,7 +18,7 @@ import { convertNotesToCC } from "@/lib/appointment-cc";
 import { canRecordRefraction } from "@/lib/refraction-access";
 import { medicationLaterality } from "@/lib/medication-laterality";
 import { counsellingSheetFor } from "@/lib/ipd-server";
-import { syncImplantName } from "@/lib/care-sync";
+import { syncImplantName, syncSurgeryDate } from "@/lib/care-sync";
 
 async function assertVisitAccess(visitId: string) {
   const user = await requireUser();
@@ -151,16 +152,18 @@ export async function startEmrTiming(visitId: string) {
   if (visit.status === "IN_PROGRESS") {
     const now = new Date();
     if (user.role === "DOCTOR") {
-      await prisma.visit.updateMany({
+      const started = await prisma.visit.updateMany({
         where: { id: visitId, status: "IN_PROGRESS", consultationStartedAt: null },
         data: { consultationStartedAt: now },
       });
+      if (started.count) await writeAudit(user.id, "Visit", visitId, "CONSULTATION_STARTED", {});
     } else if (user.role === "REFRACTIONIST") {
       if (!canRecordRefraction(user)) throw new Error("Forbidden");
-      await prisma.visit.updateMany({
+      const started = await prisma.visit.updateMany({
         where: { id: visitId, status: "IN_PROGRESS", refractionStartedAt: null },
         data: { refractionStartedAt: now },
       });
+      if (started.count) await writeAudit(user.id, "Visit", visitId, "REFRACTION_STARTED", {});
     }
   }
 
@@ -230,6 +233,7 @@ export async function startVisit(patientId: string, appointmentId: string, udid:
     data: { status: "CONFIRMED" },
   });
 
+  await writeAudit(user.id, "Visit", visit.id, "VISIT_STARTED", {});
   revalidate(udid);
   return { visitId: visit.id };
 }
@@ -367,6 +371,7 @@ export async function sendToOpticals(visitId: string, udid: string) {
   if (!userCan(user, "emr.refraction.edit") && !userCan(user, "emr.edit")) throw new Error("Forbidden");
   await assertVisitOwner(visitId);
   await prisma.refractiveCorrection.update({ where: { visitId }, data: { sentToOpticals: true } });
+  await writeAudit(user.id, "Visit", visitId, "SENT_TO_OPTICALS", {});
   revalidate(udid);
 }
 
@@ -776,7 +781,7 @@ export async function saveDispense(visitId: string, udid: string, shortSummary: 
 // Updates only the fields present in `data`: the Follow-up and Referral panels
 // each save their own fields without touching the other's.
 export async function saveFollowUp(visitId: string, udid: string, data: { followUpDate?: string | null; referralEnabled?: boolean; referralNote?: string | null; inViewOf?: string | null; referralType?: string | null; referralInViewOf?: string | null }) {
-  await requireVisitPerm(visitId, "emr.plan.edit");
+  const user = await requireVisitPerm(visitId, "emr.plan.edit");
   await prisma.visit.update({
     where: { id: visitId },
     data: {
@@ -788,12 +793,14 @@ export async function saveFollowUp(visitId: string, udid: string, data: { follow
       ...("referralInViewOf" in data ? { referralInViewOf: data.referralInViewOf ?? null } : {}),
     },
   });
+  await writeAudit(user.id, "FollowUp", visitId, "SAVE");
   revalidate(udid);
 }
 
 export async function saveGonioNotes(visitId: string, udid: string, data: { re: string; le: string; reDeg?: string; leDeg?: string; method?: string }) {
-  await requireVisitWrite(visitId, "emr.iop.edit", "emr.anterior.edit");
+  const user = await requireVisitWrite(visitId, "emr.iop.edit", "emr.anterior.edit");
   await prisma.visit.update({ where: { id: visitId }, data: { gonioNotes: JSON.stringify(data) } });
+  await writeAudit(user.id, "Gonioscopy", visitId, "SAVE");
   revalidateAfter(udid);
 }
 
@@ -806,32 +813,37 @@ export async function saveOculoplasty(visitId: string, udid: string, data: strin
 
 export async function saveAdviseNotes(visitId: string, udid: string, notes: string) {
   // Clearing is also part of rejecting a diagnosis on the Assessment tab.
-  await requireVisitPerm(visitId, "emr.plan.edit", ...(notes === "" ? ["emr.assessment.edit"] : []));
+  const user = await requireVisitPerm(visitId, "emr.plan.edit", ...(notes === "" ? ["emr.assessment.edit"] : []));
   await prisma.visit.update({ where: { id: visitId }, data: { adviseNotes: notes } });
+  await writeAudit(user.id, "AdviseNotes", visitId, "SAVE");
   revalidateAfter(udid);
 }
 
 export async function saveAnesthesiaType(visitId: string, udid: string, value: string) {
-  await requireVisitPerm(visitId, "emr.plan.edit");
+  const user = await requireVisitPerm(visitId, "emr.plan.edit");
   await prisma.visit.update({ where: { id: visitId }, data: { anesthesiaType: value || null } });
+  await writeAudit(user.id, "Procedure", visitId, "SAVE");
   revalidateAfter(udid);
 }
 
 export async function saveProcedureLaterality(visitId: string, udid: string, value: string) {
-  await requireVisitPerm(visitId, "emr.plan.edit");
+  const user = await requireVisitPerm(visitId, "emr.plan.edit");
   await prisma.visit.update({ where: { id: visitId }, data: { procedureLaterality: value || null } });
+  await writeAudit(user.id, "Procedure", visitId, "SAVE");
   revalidateAfter(udid);
 }
 
 export async function saveProcedureName(visitId: string, udid: string, value: string) {
-  await requireVisitPerm(visitId, "emr.plan.edit");
+  const user = await requireVisitPerm(visitId, "emr.plan.edit");
   await prisma.visit.update({ where: { id: visitId }, data: { procedureName: value || null } });
+  await writeAudit(user.id, "Procedure", visitId, "SAVE");
   revalidateAfter(udid);
 }
 
 export async function saveProcedureNotes(visitId: string, udid: string, value: string) {
-  await requireVisitPerm(visitId, "emr.plan.edit");
+  const user = await requireVisitPerm(visitId, "emr.plan.edit");
   await prisma.visit.update({ where: { id: visitId }, data: { procedureNotes: value || null } });
+  await writeAudit(user.id, "Procedure", visitId, "SAVE");
   revalidateAfter(udid);
 }
 
@@ -846,6 +858,7 @@ export async function saveSurgicalCounselling(
   const user = await requireVisitPerm(visitId, "emr.plan.edit");
   const name = data.name.trim();
   if (!name) return { error: "Enter the name of the surgery." };
+  if (!isSurgeryEye(data.eye)) return { error: EYE_NEEDED };
   if (data.date && !/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return { error: "Invalid tentative date." };
   if (data.date && data.date < istTodayStr()) {
     // An unchanged earlier date stays saveable; only a newly picked past date is refused.
@@ -858,7 +871,7 @@ export async function saveSurgicalCounselling(
   const patch = {
     surgeryAdvised: true,
     advisedSurgeryName: name,
-    advisedSurgeryEye: data.eye || null,
+    advisedSurgeryEye: data.eye,
     advisedSurgeryAnaesthesia: data.anaesthesia.trim() || null,
     advisedSurgeryImplant: data.implant.trim() || null,
     advisedSurgeryDate: data.date ? istDayRange(data.date).dayStart : null,
@@ -898,6 +911,7 @@ export async function changeTentativeSurgeryDate(counsellingVisitId: string, dat
   if (date > istDay(rec.reportsValidUntil)) return { error: `The reports are valid only until ${istDay(rec.reportsValidUntil)}. Pick a date up to then.` };
   await prisma.counsellingRecord.update({ where: { visitId: counsellingVisitId }, data: { dateOfSurgery: istDayRange(date).dayStart } });
   await writeAudit(user.id, "CounsellingRecord", counsellingVisitId, "DATE_CHANGED", { from: rec.dateOfSurgery, to: date, from_: "ADMIT" });
+  await syncSurgeryDate(counsellingVisitId, istDayRange(date).dayStart);
   revalidatePath("/counselling", "layout");
   if (v.patient.udid) revalidate(v.patient.udid);
   return {};

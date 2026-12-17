@@ -5,7 +5,8 @@ import { SURGERY_OPTIONS } from "@/lib/counselling";
 
 /* ── Running logs (charts) ─────────────────────────────────────────────── */
 
-export type LogKind = "dose" | "food" | "vitals" | "note";
+/** "drug": anything on the treatment chart other than a given dose (added, stopped, resumed, dose undone). */
+export type LogKind = "dose" | "food" | "vitals" | "note" | "drug";
 export interface LogEntry {
   at: string;
   by: string;
@@ -731,6 +732,19 @@ export const postStage = (e: EducationStage): EducationStage => ({
   explainedTo: e.explainedTo, language: e.language, teachBack: e.teachBack, notes: e.notes,
   dietTypes: e.dietTypes, nbmFrom: e.nbmFrom, meals: e.meals, dietDays: e.dietDays, dietNote: e.dietNote, dietByDate: e.dietByDate,
 });
+
+/** Patient Education and the Diet Chart are two tabs over one form: what each of them fills. */
+const PART_KEYS: Record<"education" | "diet", (keyof EducationStage)[]> = {
+  education: ["preset", "points", "sets", "meds", "explainedTo", "language", "teachBack", "notes"],
+  diet: ["dietTypes", "nbmFrom", "meals", "dietDays", "dietNote", "dietByDate"],
+};
+
+/** Puts one tab's entries into the stored form and leaves the other tab's as stored. */
+export function mergeEducationPart(stored: EducationData, incoming: EducationData, part: "education" | "diet"): EducationData {
+  const take = (from: EducationStage) => Object.fromEntries(PART_KEYS[part].map((k) => [k, from[k]])) as Partial<EducationStage>;
+  const pre = incoming.pre ? { ...(stored.pre ?? incoming.pre), ...take(incoming.pre) } : stored.pre;
+  return { ...stored, ...take(incoming), ...(pre ? { pre } : {}) };
+}
 
 const DAY_MS = 24 * 3600 * 1000;
 /** Date and day in IST, e.g. "14 Nov 2026, Mon" (no year: "14 Nov, Mon"). */

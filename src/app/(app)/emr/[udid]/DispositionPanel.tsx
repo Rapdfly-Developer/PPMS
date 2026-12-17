@@ -1,5 +1,6 @@
 "use client";
 
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { toDateDay } from "@/lib/ist";
 import { useState, useTransition, useRef, useEffect } from "react";
 import { SingleChipSelect } from "@/components/ui/Chip";
@@ -508,7 +509,7 @@ export function SurgicalCounsellingPanel({ visit, udid }: { visit: any; udid: st
       <div className="rounded-xl border border-[var(--color-border)] p-4 flex flex-col gap-1">
         <p className={labelCls}>Surgical Counselling</p>
         <p className="text-label sm:text-sm text-[var(--color-ink-700)]">
-          {[visit.advisedSurgeryEye, visit.advisedSurgeryName, visit.advisedSurgeryAnaesthesia, visit.advisedSurgeryImplant].filter(Boolean).join(" · ")}
+          <SurgeryChip eye={visit.advisedSurgeryEye} surgery={visit.advisedSurgeryName} implant={visit.advisedSurgeryImplant} anaesthesia={visit.advisedSurgeryAnaesthesia} />
         </p>
         {visit.advisedSurgeryDate && (
           <p className="text-label sm:text-sm text-[var(--color-ink-500)]">
@@ -785,7 +786,7 @@ export function AdmitPanel({ visit, udid, patientSex, eligible: sheet, canAdmit,
         {a.admissionReason && <p className="text-label sm:text-sm text-[var(--color-ink-700)]">Reason: {a.admissionReason}</p>}
         {a.counsellingVisitId && (
           <p className="text-label sm:text-sm text-[var(--color-ink-500)]">
-            {[a.laterality, a.surgery, a.implant, a.anaesthesia].filter(Boolean).join(" · ")}
+            <SurgeryChip eye={a.laterality} surgery={a.surgery} implant={a.implant} anaesthesia={a.anaesthesia} />
             {a.surgeryDate ? ` · Surgery ${fmtDay(a.surgeryDate)}` : ""}
           </p>
         )}
@@ -800,7 +801,7 @@ export function AdmitPanel({ visit, udid, patientSex, eligible: sheet, canAdmit,
 
   const sheetLine = sheet && (
     <span>
-      {[sheet.laterality, sheet.surgery].filter(Boolean).join(" ")}
+      <SurgeryChip eye={sheet.laterality} surgery={sheet.surgery} />
       {sheet.implant ? ` · ${sheet.implant}` : ""}
       <span className="text-[var(--color-ink-400)]"> · {sheet.stage}</span>
     </span>
@@ -852,7 +853,7 @@ export function AdmitPanel({ visit, udid, patientSex, eligible: sheet, canAdmit,
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3">
           <p className="text-caption font-semibold tracking-widest text-emerald-700 uppercase mb-1">From Counselling{imported.stage ? ` · ${imported.stage}` : ""}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-label sm:text-sm text-[var(--color-ink-700)]">
-            <span><span className="text-[var(--color-ink-400)]">Surgery: </span>{imported.laterality && <span className="clinical-laterality mr-1">{imported.laterality}</span>}{imported.surgery}</span>
+            <span><span className="text-[var(--color-ink-400)]">Surgery: </span><SurgeryChip eye={imported.laterality} surgery={imported.surgery} /></span>
             <span><span className="text-[var(--color-ink-400)]">Implant: </span>{imported.implant || "-"}</span>
             <span><span className="text-[var(--color-ink-400)]">Anaesthesia: </span>{imported.anaesthesia || "-"}</span>
             <span><span className="text-[var(--color-ink-400)]">Surgery date: </span>{fmtDay(imported.date) || "-"}</span>
@@ -925,7 +926,7 @@ export function AdmitPanel({ visit, udid, patientSex, eligible: sheet, canAdmit,
             {reason.trim() && <><dt className="text-[var(--color-ink-400)]">Reason</dt><dd className="text-[var(--color-ink-800)] whitespace-pre-line">{reason.trim()}</dd></>}
             {fileNo.trim() && <><dt className="text-[var(--color-ink-400)]">File No.</dt><dd className="text-[var(--color-ink-800)]">{fileNo.trim()}</dd></>}
             {expected && <><dt className="text-[var(--color-ink-400)]">Expected discharge</dt><dd className="text-[var(--color-ink-800)]">{fmtDay(expected)}</dd></>}
-            {sheet && <><dt className="text-[var(--color-ink-400)]">Counselling details</dt><dd className="text-[var(--color-ink-800)]">{importSheet ? <>Imported · {[sheet.laterality, sheet.surgery].filter(Boolean).join(" ")}</> : "Not imported"}</dd></>}
+            {sheet && <><dt className="text-[var(--color-ink-400)]">Counselling details</dt><dd className="text-[var(--color-ink-800)]">{importSheet ? <>Imported · <SurgeryChip eye={sheet.laterality} surgery={sheet.surgery} /></> : "Not imported"}</dd></>}
           </dl>
           <p className="mt-4 text-caption text-[var(--color-ink-400)]">The patient goes to IPD when this visit is finalized and signed.</p>
           <div className="mt-5 flex justify-end gap-2">

@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { writeAudit } from "@/lib/audit";
 import { requireRole, scopeDoctorId } from "@/lib/rbac";
 import { doctorManagesUser, doctorHospitalIds } from "@/lib/staff-scope";
 import { revalidatePath } from "next/cache";
@@ -8,7 +9,7 @@ import bcrypt from "bcryptjs";
 import { isEmailTaken, isMobileTaken } from "@/lib/uniqueness";
 
 export async function createUser(formData: FormData): Promise<{ error?: string }> {
-  await requireRole("DOCTOR");
+  const me = await requireRole("DOCTOR");
 
   const username  = (formData.get("username") as string)?.trim();
   const password  = formData.get("password") as string;
@@ -66,6 +67,8 @@ export async function createUser(formData: FormData): Promise<{ error?: string }
     return { error: `Failed to create user: ${msg}` };
   }
 
+  const made = await prisma.user.findUnique({ where: { username }, select: { id: true } });
+  await writeAudit(me.id, "User", made?.id ?? username, "USER_CREATED", { detail: `${name} (${username})` }, { moduleName: "Settings", hospitalId: hospitalId ?? undefined });
   revalidatePath("/users");
   revalidatePath("/settings");
   return {};
@@ -124,6 +127,7 @@ export async function updateUser(userId: string, formData: FormData): Promise<{ 
     });
   }
 
+  await writeAudit(me.id, "User", userId, "USER_UPDATED", { detail: [name, newPassword && "password changed"].filter(Boolean).join(" · ") }, { moduleName: "Settings" });
   revalidatePath("/users");
   return {};
 }
@@ -151,6 +155,7 @@ export async function toggleUserActive(userId: string, active: boolean): Promise
   const me = await requireRole("DOCTOR");
   if (!(await doctorManagesUser(scopeDoctorId(me), userId))) throw new Error("User not found.");
   await prisma.user.update({ where: { id: userId }, data: { active } });
+  await writeAudit(me.id, "User", userId, active ? "USER_ON" : "USER_OFF", {}, { moduleName: "Settings" });
   revalidatePath("/users");
 }
 

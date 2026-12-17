@@ -590,7 +590,7 @@ export function NewEncounterForm({
                   {/* Relationship selector — shown once a patient is linked */}
                   {showRefPatient && referralPatient && (
                     <div className="mt-3">
-                      <FieldLabel>Relationship</FieldLabel>
+                      <FieldLabel>{`${referralPatient.name} is the patient's`}</FieldLabel>
                       <div className="flex flex-wrap gap-1.5 mt-1">
                         {RELATIONSHIP_CHIPS.map((rel) => {
                           // Chips matching what is being typed below are highlighted (the selected one keeps its own colour)

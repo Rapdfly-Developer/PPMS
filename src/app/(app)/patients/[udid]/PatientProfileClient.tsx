@@ -447,7 +447,7 @@ function LastVisitSummarySection({
             </button>
           </div>
         ) : tabState.aiText ? (
-          <AIContent text={tabState.aiText} error={null} source={tabState.aiSource} notice={tabState.aiNotice} />
+          <div className="summary-text"><AIContent text={tabState.aiText} error={null} source={tabState.aiSource} notice={tabState.aiNotice} /></div>
         ) : (
           <button
             onClick={() => tabState.requestAI()}
@@ -623,7 +623,7 @@ function LongitudinalSummarySection({ udid, visits, inline = false }: { udid: st
         )}
         {/* AI text */}
         {aiText && (
-          <div className="rounded-xl bg-teal-50/50 p-3.5">
+          <div className="summary-text rounded-xl bg-teal-50/50 p-3.5">
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-1.5">
                 <Sparkles size={11} className="text-teal-500" />
@@ -647,7 +647,7 @@ function LongitudinalSummarySection({ udid, visits, inline = false }: { udid: st
           </div>
         )}
         {/* Visit count + chronological list */}
-        <div>
+        <div className="summary-text">
           <p className="text-micro sm:text-caption text-[var(--color-ink-400)] mb-2">
             {visits.length} visit{visits.length > 1 ? "s" : ""}
             {visits.length > 1 && firstDate && lastDate && (
@@ -824,8 +824,10 @@ export function PatientProfileClient({
   canOpenTodayVisit = false,
   showTodayVisit = true,
   ipdFileHref = null,
+  ipdNotesHref = null,
   ipdFileLabel = "Open Patient File",
   ipdCreate = null,
+  ipdNoFile = false,
   allowEmrEdit = true,
   timelineEntries = [],
   todayVisitSummary = null,
@@ -844,10 +846,14 @@ export function PatientProfileClient({
   showTodayVisit?: boolean;
   /** Set when opened from IPD: shows "Open Patient File" instead of the visit buttons. */
   ipdFileHref?: string | null;
+  /** Set when opened from IPD: "Open Doctor's Notes" opens the file on a new note. */
+  ipdNotesHref?: string | null;
   /** The file button's text: "Open OT Notes" when opened from OT. */
   ipdFileLabel?: string;
   /** Set when the IPD file is not created yet: the button reads "Create Patient File". */
   ipdCreate?: { admissionId: string; type: string; hasCounselling: boolean; visitDate: string } | null;
+  /** The patient file is not created yet: Open Doctor's Notes is disabled. */
+  ipdNoFile?: boolean;
   /** False when navigating from the Total Dispensed card — EMR is view-only, no edit allowed. */
   allowEmrEdit?: boolean;
   timelineEntries?: TimelineEntry[];
@@ -891,7 +897,8 @@ export function PatientProfileClient({
         />
       )}
       {/* ── Action buttons ───────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row gap-3">
+      {/* From IPD: Previous Visits and Doctor's Notes on one line, the Patient File below */}
+      <div className={ipdNotesHref ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : "flex flex-col sm:flex-row gap-3"}>
         {/* Previous Visits */}
         {visits.length === 0 ? (
           <button
@@ -914,12 +921,33 @@ export function PatientProfileClient({
           </Link>
         )}
 
+        {ipdNotesHref && (ipdNoFile ? (
+          // The notes are part of the patient file: nothing to open until it is created
+          <button
+            type="button"
+            disabled
+            title="Create the patient file first"
+            className="flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-emerald-600 text-white opacity-40 cursor-not-allowed shadow-sm"
+          >
+            <Stethoscope size={16} />
+            Open Doctor&apos;s Notes
+          </button>
+        ) : (
+          <Link
+            href={ipdNotesHref}
+            className="flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm"
+          >
+            <Stethoscope size={16} />
+            Open Doctor&apos;s Notes
+          </Link>
+        ))}
+
         {/* Opened from IPD - the patient file replaces the visit buttons */}
         {ipdFileHref && ipdCreate ? (
           <button
             type="button"
             onClick={() => setCreatingFile(true)}
-            className="flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-[var(--color-primary-800)] text-white hover:bg-[var(--color-primary-900)] transition-colors shadow-sm"
+            className="flex-1 sm:col-span-2 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-[var(--color-primary-800)] text-white hover:bg-[var(--color-primary-900)] transition-colors shadow-sm"
           >
             <FolderOpen size={16} />
             Create Patient File
@@ -927,7 +955,7 @@ export function PatientProfileClient({
         ) : ipdFileHref ? (
           <Link
             href={ipdFileHref}
-            className="flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-[var(--color-primary-800)] text-white hover:bg-[var(--color-primary-900)] transition-colors shadow-sm"
+            className="flex-1 sm:col-span-2 flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-label sm:text-sm bg-[var(--color-primary-800)] text-white hover:bg-[var(--color-primary-900)] transition-colors shadow-sm"
           >
             <FolderOpen size={16} />
             {ipdFileLabel}

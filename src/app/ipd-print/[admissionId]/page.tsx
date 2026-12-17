@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requirePermission } from "@/lib/rbac";
+import { requireUser, userCan } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { visitRecordScope } from "@/lib/patient-access";
 import { isDischargeData } from "@/lib/ipd";
@@ -7,6 +7,7 @@ import { isEmrCopy } from "@/lib/ipd-emr-copy";
 import { DischargeDocument } from "../../(app)/ipd/[admissionId]/DischargeDocument";
 import { PrintBar } from "./PrintBar";
 import { getVisitEmrData } from "../../(app)/patients/[udid]/emr-viewer-action";
+import { withDoctorTitles } from "@/lib/doctor-titles";
 
 export const metadata = { title: "Discharge Summary" };
 
@@ -14,7 +15,8 @@ export const metadata = { title: "Discharge Summary" };
 export default async function DischargePrintPage({ params, searchParams }: { params: Promise<{ admissionId: string }>; searchParams: Promise<{ print?: string }> }) {
   const { admissionId } = await params;
   const { print } = await searchParams;
-  const user = await requirePermission("ipd.view");
+  const user = await requireUser();
+  if (!userCan(user, "ipd.print") && !userCan(user, "ot.print")) notFound();
   const scope = await visitRecordScope(user);
   if (!scope) notFound();
 
@@ -68,7 +70,7 @@ export default async function DischargePrintPage({ params, searchParams }: { par
         <div className="mx-auto w-fit shadow-sm print:shadow-none">
           <DischargeDocument
             s={summary}
-            h={{
+            h={await withDoctorTitles(a.visitId, {
               hospital: v.hospital.name, address: v.hospital.address, contact: v.hospital.contact, logoUrl: v.hospital.logoUrl, email: v.hospital.email,
               doctor: v.doctor.name, qualifications: v.doctor.qualifications, regNo: v.doctor.medicalRegNumber, specialty: v.doctor.specialty || null,
               patient: { name: v.patient.name, age: v.patient.age, sex: v.patient.sex, id: v.patient.uhid ?? v.patient.udid ?? v.patient.id, mobile: v.patient.mobile },
@@ -77,7 +79,7 @@ export default async function DischargePrintPage({ params, searchParams }: { par
               admittedOn: a.admittedOn.toISOString(),
               signed: a.status === "DISCHARGED" && a.dischargedBy ? { by: a.dischargedBy, at: (form.frozenAt ?? a.dischargedAt ?? new Date()).toISOString() } : null,
               latestVisit, latestVisitData, lastNote,
-            }}
+            })}
           />
         </div>
       </div>

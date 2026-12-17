@@ -5,13 +5,16 @@ import { prisma } from "@/lib/prisma";
 import { requireAnyPermission } from "@/lib/rbac";
 import { visitRecordScope } from "@/lib/patient-access";
 import { revalidatePath } from "next/cache";
+import { EYE_NEEDED, isSurgeryEye } from "@/lib/surgery-eye";
 import { writeAudit } from "@/lib/audit";
 import { istDateTime, istDayRange, istTodayStr } from "@/lib/ist";
 import { reportsValidUntil, surgeryLine, SUPERSEDED } from "@/lib/counselling";
 import { INV_CATALOG } from "@/lib/investigation-catalog";
 import { parseExtraResults } from "@/lib/investigation-extra-results";
-import { saveDrugAllergy, syncConsentsToIpd, syncImplantName, syncImplantToIpd } from "@/lib/care-sync";
+import { saveDrugAllergy, syncConsentsToIpd, syncImplantName, syncImplantToIpd, syncSurgeryDate } from "@/lib/care-sync";
+import { parseCounsellingImplant } from "@/lib/counselling-sheets";
 import { checkOwnPassword, keepLockedConsents, withUnlock } from "@/lib/consent-lock";
+import { drName } from "@/lib/doctor-name";
 
 type Result = { error?: string };
 
@@ -66,7 +69,7 @@ function oldestReportAt(orders: { resultRef: string | null; resultAt: Date | nul
 export async function unlockCounsellingConsent(visitId: string, consentId: string, password: string): Promise<Result & { unfrozen?: { by: string; at: string } }> {
   const { user, rec } = await loadVisit(visitId, "counselling.edit");
   if (!(await checkOwnPassword(user.id, password))) return { error: "Wrong password." };
-  return setConsentLock(user, visitId, rec?.consents ?? null, consentId, { by: user.name ?? user.username ?? "User", at: new Date().toISOString() });
+  return setConsentLock(user, visitId, rec?.consents ?? null, consentId, { by: user.role === "DOCTOR" ? drName(user.name) : user.name ?? user.username ?? "User", at: new Date().toISOString() });
 }
 
 /** Lock a signed consent again (no password needed). */
@@ -85,6 +88,9 @@ async function setConsentLock(user: { id: string }, visitId: string, before: str
   refresh(visitId);
   return { unfrozen };
 }
+
+/** Implant details as values, so a sheet saved for the first time with nothing entered is not taken as a change. */
+const implantValues = (json: string | null) => JSON.stringify(parseCounsellingImplant(json));
 
 // ── Checklist A–D (frozen once Fit for surgery) ─────────────────────────────
 
@@ -179,6 +185,7 @@ export async function saveCounsellingDetails(visitId: string, data: {
   await writeAudit(user.id, "CounsellingRecord", visitId, "UPDATE", logged);
   if (dateChanged) {
     await writeAudit(user.id, "CounsellingRecord", visitId, "DATE_CHANGED", { from: currentDate, to: nextDate });
+    await syncSurgeryDate(visitId, nextDate);
   }
   // Consents changed here are carried into the IPD file made from this counselling
   if (data.consents !== undefined) await syncConsentsToIpd(visitId, rec?.consents ?? null, data.consents);
@@ -198,7 +205,7 @@ export async function saveCounsellingDetails(visitId: string, data: {
     await syncImplantName(visitId, (patch.implant as string | null) ?? null, "COUNSELLING");
   }
   // Implant details carried into the IPD Implant form
-  if (data.implantDetails !== undefined && patch.implantDetails !== rec?.implantDetails) await syncImplantToIpd(visitId, data.implantDetails);
+  if (data.implantDetails !== undefined && implantValues(patch.implantDetails as string) !== implantValues(rec?.implantDetails ?? null)) await syncImplantToIpd(visitId, data.implantDetails);
   refresh(visitId);
   return {};
 }
@@ -208,6 +215,7 @@ export async function saveCounsellingDetails(visitId: string, data: {
 export async function markFitForSurgery(visitId: string): Promise<Result & { validUntil?: string | null }> {
   const { user, visit, rec } = await loadVisit(visitId, "counselling.fit");
   if (rec?.fitForSurgery) return { error: "Already marked to proceed for eligibility." };
+  if (!isSurgeryEye(visit.advisedSurgeryEye)) return { error: EYE_NEEDED };
   const dateOfSurgery = rec?.dateOfSurgery ?? visit.advisedSurgeryDate;
   if (!rec || !dateOfSurgery) return { error: "Set the tentative date of surgery first." };
   if (isPastDay(dateOfSurgery)) return { error: "The surgery date is in the past. Set a new tentative date first." };
@@ -539,6 +547,7 @@ export async function rescheduleNoShow(visitId: string, date: string, retake: bo
     }
     await prisma.counsellingRecord.update({ where: { visitId }, data: { dateOfSurgery: next } });
     await writeAudit(user.id, "CounsellingRecord", visitId, "DATE_CHANGED", { from, to: next, noShow: true });
+    await syncSurgeryDate(visitId, next);
     refresh(visitId);
     return {};
   }
@@ -557,6 +566,7 @@ export async function rescheduleNoShow(visitId: string, date: string, retake: bo
       },
     }),
   ]);
+  await syncSurgeryDate(visitId, next);
   await writeAudit(user.id, "CounsellingRecord", visitId, "NO_SHOW_RETAKE", { from, to: next, retaken: reported.map((o) => o.testName) });
   refresh(visitId);
   return {};
@@ -568,6 +578,7 @@ export async function markEligibleForSurgery(visitId: string, time: string, note
   const { user, visit, rec } = await loadVisit(visitId, "counselling.eligible");
   if (!rec?.fitForSurgery) return { error: "Mark Proceed for eligibility first." };
   if (rec.eligibleForSurgery) return { error: "Already proceed for surgery." };
+  if (!isSurgeryEye(visit.advisedSurgeryEye)) return { error: EYE_NEEDED };
   if (rec.surgeryDeferred) return { error: "Surgery date is not confirmed. Resume counselling first." };
   if (!rec.advanceReceived && !(Number(rec.advancePaid ?? 0) > 0)) return { error: "Record the advance payment first." };
   if (!rec.dateOfSurgery) return { error: "Date of surgery is missing." };

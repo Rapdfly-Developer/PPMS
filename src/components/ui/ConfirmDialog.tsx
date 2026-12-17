@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 export function ConfirmDialog({
   title,
   message,
+  warning,
   confirmLabel = "Continue",
   cancelLabel = "Cancel",
   onConfirm,
@@ -12,6 +13,8 @@ export function ConfirmDialog({
 }: {
   title: string;
   message: string;
+  /** Something to check before confirming, shown on its own in amber. */
+  warning?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   onConfirm: () => void;
@@ -32,6 +35,7 @@ export function ConfirmDialog({
       >
         <p className="text-sm font-semibold text-[var(--color-ink-900)] mb-2">{title}</p>
         <p className="text-sm text-[var(--color-ink-500)] leading-relaxed mb-5">{message}</p>
+        {warning && <p className="-mt-2 mb-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{warning}</p>}
         <div className="flex gap-2 justify-end">
           <button
             type="button"

@@ -1,3 +1,4 @@
+import { loadRelatedPatients } from "@/lib/related-patients";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { counsellingStatus, parsePaymentDocs, SUPERSEDED } from "@/lib/counselling";
@@ -6,6 +7,7 @@ import type { CounsellingDetailData } from "@/app/(app)/counselling/[visitId]/Co
 import { completeEducation, defaultConsents, defaultEducation, upgradeConsents, type FormContext } from "@/lib/ipd-forms";
 import { parseCounsellingConsents, parseCounsellingEducation, parseCounsellingImplant } from "@/lib/counselling-sheets";
 import { getOwnerDoctorId } from "@/lib/role-permissions";
+import { withDoctorTitles } from "@/lib/doctor-titles";
 
 /** Everything the Counselling sheet needs (the Counselling module and the IPD file's Counselling Sheet tab). */
 export async function loadCounsellingDetail(
@@ -103,7 +105,7 @@ export async function loadCounsellingDetail(
     surgeryNotes: visit.advisedSurgeryNotes,
     drugAllergy,
     doctorName: visit.doctor.name,
-    patient: { ...visit.patient, udid: visit.patient.udid ?? visit.patient.id },
+    patient: { ...visit.patient, udid: visit.patient.udid ?? visit.patient.id, related: (await loadRelatedPatients([visit.patientId])).get(visit.patientId) ?? [] },
     chiefComplaint: visit.generalExam?.chiefComplaint ?? null,
     diagnoses: visit.diagnoses,
     orders: orders.map((o) => ({
@@ -165,5 +167,5 @@ export async function loadCounsellingDetail(
     },
   };
 
-  return data;
+  return withDoctorTitles(visit.id, data);
 }

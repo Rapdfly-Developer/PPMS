@@ -5,7 +5,8 @@ import { format } from "date-fns";
 import { User, X, Eye, CalendarClock } from "lucide-react";
 import { fileHref } from "@/lib/file-href";
 import { CASHLESS_TYPES, LATERALITY_LABEL, paymentLabel } from "@/lib/counselling";
-import { SurgeryInline } from "@/components/ui/SurgeryInline";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
+import { drName } from "@/lib/doctor-name";
 
 export interface UpcomingRow {
   visitId: string;
@@ -65,11 +66,7 @@ function PatientCell({ r }: { r: UpcomingRow }) {
 
 function SurgeryCell({ r }: { r: UpcomingRow }) {
   if (!r.surgery) return <span className="italic text-caption text-[var(--color-ink-300)]">-</span>;
-  return (
-    <span className="text-label sm:text-sm font-semibold text-[var(--color-ink-800)] break-words">
-      <SurgeryInline eye={r.laterality} surgery={r.surgery} anaesthesia={r.anaesthesia} />
-    </span>
-  );
+  return <SurgeryChip eye={r.laterality} surgery={r.surgery} anaesthesia={r.anaesthesia} />;
 }
 
 function ViewButton({ onClick }: { onClick: () => void }) {
@@ -84,7 +81,7 @@ function ViewButton({ onClick }: { onClick: () => void }) {
 /** Read-only view of the partially completed counselling sheet. */
 function CounsellingView({ r, onClose }: { r: UpcomingRow; onClose: () => void }) {
   const cashless = CASHLESS_TYPES.find((t) => t.value === r.paymentType);
-  const line = (label: string, value: string | null | undefined) => (
+  const line = (label: string, value: React.ReactNode) => (
     <div className="flex items-baseline gap-2 min-w-0 py-1.5 border-b border-dashed border-[var(--color-border)] last:border-0">
       <span className="shrink-0 w-36 text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">{label}</span>
       <span className={`min-w-0 break-words text-sm ${value ? "font-medium text-[var(--color-ink-800)]" : "italic text-[var(--color-ink-300)]"}`}>{value || "Not entered"}</span>
@@ -114,11 +111,11 @@ function CounsellingView({ r, onClose }: { r: UpcomingRow; onClose: () => void }
         </div>
         <div className="space-y-3">
           {section("Surgery", <>
-            {line("Surgery", r.surgery)}
+            {line("Surgery", r.surgery && <SurgeryChip eye={r.laterality} surgery={r.surgery} />)}
             {line("Eye", r.laterality ? LATERALITY_LABEL[r.laterality] ?? r.laterality : null)}
             {line("Anaesthesia", r.anaesthesia)}
             {line("Diagnosis", r.diagnoses.map((d) => [d.laterality, d.description].filter(Boolean).join(" ")).join(", "))}
-            {line("Advised by", `${r.doctor} · ${day(r.visitDate)}`)}
+            {line("Advised by", `${drName(r.doctor)} · ${day(r.visitDate)}`)}
           </>)}
           {section("Counselling", <>
             {line("Implant", r.implant)}
@@ -172,7 +169,7 @@ export function UpcomingList({ list, canView }: { list: UpcomingRow[]; canView: 
                 <td className="px-4 py-3"><PatientCell r={r} /></td>
                 <td className="px-4 py-3"><SurgeryCell r={r} /></td>
                 <td className="px-4 py-3 text-label sm:text-sm text-[var(--color-ink-800)]">{day(r.dateOfSurgery) ?? <span className="italic text-caption text-[var(--color-ink-300)]">-</span>}</td>
-                <td className="px-4 py-3 text-label sm:text-sm text-[var(--color-ink-700)] truncate">{r.doctor}</td>
+                <td className="px-4 py-3 text-label sm:text-sm text-[var(--color-ink-700)] truncate">{drName(r.doctor)}</td>
                 <td className="px-4 py-3 text-right">{canView && <ViewButton onClick={() => setViewing(r)} />}</td>
               </tr>
             ))}
@@ -186,7 +183,7 @@ export function UpcomingList({ list, canView }: { list: UpcomingRow[]; canView: 
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-caption sm:text-xs">
               <span className="text-[var(--color-ink-400)]">Surgery</span><SurgeryCell r={r} />
               <span className="text-[var(--color-ink-400)]">DOS</span><span className="text-[var(--color-ink-700)]">{day(r.dateOfSurgery) ?? "-"}</span>
-              <span className="text-[var(--color-ink-400)]">Doctor</span><span className="text-[var(--color-ink-700)]">{r.doctor}</span>
+              <span className="text-[var(--color-ink-400)]">Doctor</span><span className="text-[var(--color-ink-700)]">{drName(r.doctor)}</span>
             </div>
             {canView && <ViewButton onClick={() => setViewing(r)} />}
           </div>

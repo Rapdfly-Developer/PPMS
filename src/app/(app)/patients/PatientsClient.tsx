@@ -1,15 +1,17 @@
 "use client";
 
-import { useState, useRef, useEffect, useTransition, useMemo } from "react";
+import { useState, useRef, useEffect, useTransition, useMemo, useOptimistic } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { RelatedPatients } from "@/components/ui/RelatedPatients";
+import type { RelatedPatient } from "@/lib/relations";
 import { format } from "date-fns";
 import {
   Search, Download, Filter, X, Users,
   ShieldCheck, PackageCheck, ChevronLeft, ChevronRight, ChevronDown, Eye,
-  Building2, Undo2, AlertCircle,
+  Building2, Undo2, AlertCircle, Stethoscope, BedDouble, Layers, FileWarning, CalendarX2, CalendarClock,
 } from "lucide-react";
-import { NO_SHOW_KIND_LABEL, type NoShowKind } from "@/lib/noShowKinds";
+import { NO_SHOW_KIND_LABEL, NO_SHOW_KIND_ORDER, type NoShowKind } from "@/lib/noShowKinds";
 import { undoDispense, type UndoDispenseResult } from "./actions";
 import { TealSelect } from "@/components/ui/TealSelect";
 import { OPHTHALMIC_COMPLAINTS } from "@/components/ui/ComplaintCombobox";
@@ -18,6 +20,8 @@ import { getCustomDiagnoses } from "@/lib/customDiagnoses";
 import { ComplaintChips } from "@/components/ui/ComplaintChips";
 import { fileHref } from "@/lib/file-href";
 import { MatchHighlight } from "@/components/ui/MatchHighlight";
+import { BrowserTabs } from "@/components/ui/BrowserTabs";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 export interface PatientRow {
@@ -42,7 +46,20 @@ export interface PatientRow {
   /** The patient's session has ended: no revert to the queue, button not shown. */
   undoHidden?: boolean;
   diagnoses: { description: string; laterality?: string | null; status?: string | null }[];
+  /** Patients linked to this one. */
+  related?: RelatedPatient[];
+  /** The tab this row belongs to; a Total tab lists the rows of all the others. */
+  part: LibraryTab;
+  /** The latest discharge, for a row of the IPD tab. */
+  ipd: {
+    admittedOn: string; dischargedAt: string | null;
+    surgery: string | null; laterality: string | null; anaesthesia: string | null;
+    chiefComplaint: string | null;
+    diagnoses: { description: string; laterality?: string | null; status?: string | null }[];
+  } | null;
 }
+/** Dispensed cards: opd, ipd, total. No Show Registry: one per type, total. */
+export type LibraryTab = "opd" | "ipd" | "total" | NoShowKind;
 export interface TrendPoint { label: string; count: number; isToday: boolean; }
 export interface CatPoint   { category: string; count: number; }
 export interface RecentPat  {
@@ -89,6 +106,33 @@ const CAT: Record<string, { label: string; cls: string; color: string }> = {
   ECHS:       { label: "ECHS",       cls: "bg-teal-50 text-teal-700", color: "#9333ea" },
   INSURANCE:  { label: "Insurance",  cls: "bg-teal-100 text-teal-700",     color: "#0d9488" },
 };
+
+interface LibraryTabMeta { key: LibraryTab; label: string; glyph: React.ReactNode; icon: string; pill: string }
+const DISPENSED_TABS: LibraryTabMeta[] = [
+  { key: "opd",   label: "OPD",   glyph: <Stethoscope size={13} />, icon: "bg-[var(--color-primary-100)] text-[var(--color-primary-700)]", pill: "bg-[var(--color-primary-100)] text-[var(--color-primary-700)]" },
+  { key: "ipd",   label: "IPD",   glyph: <BedDouble size={13} />,   icon: "bg-sky-100 text-sky-600",         pill: "bg-sky-100 text-sky-700" },
+  { key: "total", label: "Total", glyph: <Layers size={13} />,      icon: "bg-emerald-100 text-emerald-600", pill: "bg-emerald-100 text-emerald-700" },
+];
+const NO_SHOW_TAB_STYLE: Record<NoShowKind, Pick<LibraryTabMeta, "glyph" | "icon" | "pill">> = {
+  INCOMPLETE_VISIT:    { glyph: <FileWarning size={13} />,   icon: "bg-amber-100 text-amber-600",   pill: "bg-amber-100 text-amber-700" },
+  APPOINTMENT_NO_SHOW: { glyph: <CalendarX2 size={13} />,    icon: "bg-red-100 text-red-600",       pill: "bg-red-100 text-red-700" },
+  FOLLOW_UP_NO_SHOW:   { glyph: <CalendarClock size={13} />, icon: "bg-violet-100 text-violet-600", pill: "bg-violet-100 text-violet-700" },
+};
+const NO_SHOW_TABS: LibraryTabMeta[] = [
+  ...NO_SHOW_KIND_ORDER.map((k) => ({ key: k, label: NO_SHOW_KIND_LABEL[k], ...NO_SHOW_TAB_STYLE[k] })),
+  DISPENSED_TABS[2],
+];
+const NO_SHOW_HINT: Record<NoShowKind, string> = {
+  INCOMPLETE_VISIT:    "Reached the queue, but the consultation was not finalized",
+  APPOINTMENT_NO_SHOW: "Booked, but did not come",
+  FOLLOW_UP_NO_SHOW:   "Did not come for the follow-up",
+};
+function tabHint(key: LibraryTab, status: string) {
+  if (status === "noshowreg") return key in NO_SHOW_HINT ? NO_SHOW_HINT[key as NoShowKind] : "All the types added together";
+  if (key === "opd") return "Patients dispensed from OPD";
+  if (key === "ipd") return `Patients sent from IPD${status === "dispensed" ? " today" : ""}`;
+  return "OPD and IPD added together";
+}
 
 const LAT_OPTIONS = ["RE", "LE", "OU"] as const;
 
@@ -343,6 +387,9 @@ interface Props {
   sortBy: string;
   isHospital: boolean;
   activeCard: string;
+  /** Open tab of the selected card, and the count of each; null counts = no tabs. */
+  tab: LibraryTab;
+  tabCounts: Partial<Record<LibraryTab, number>> | null;
   kpis: Kpis;
   trendData: TrendPoint[];
   catDist: CatPoint[];
@@ -354,7 +401,7 @@ export function PatientsClient({
   patients, total, page, pageSize, q, categoryFilter, sexFilter, hospitalFilter, opStatusFilter,
   diagnosisFilter, diagnosisLatFilter, complaintFilter, complaintLatFilter,
   diagnosisOptions, complaintOptions,
-  doctorHospitals, sortBy, activeCard, kpis, trendData, catDist, recentReg, noShowReg,
+  doctorHospitals, sortBy, activeCard, tab, tabCounts, kpis, trendData, catDist, recentReg, noShowReg,
 }: Props) {
   const router = useRouter();
   const [searchVal, setSearchVal] = useState(q);
@@ -369,6 +416,8 @@ export function PatientsClient({
   const [diagnosisOpen, setDiagnosisOpen]   = useState(false);
   const [customDiagnoses] = useState(() => { try { return getCustomDiagnoses(); } catch { return []; } });
   const [, startTransition] = useTransition();
+  // The clicked tab shows as open at once, while its list loads
+  const [shownTab, setShownTab] = useOptimistic(tab);
   const [undoPending, setUndoPending] = useState(false);
   const [undoTarget, setUndoTarget] = useState<{ apptId: string } | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
@@ -412,6 +461,7 @@ export function PatientsClient({
       .slice(0, 10);
   }, [diagnosisInput, allDiagnoses]);
 
+  // By patient and type of no-show.
   // Map from patient udid → { most-recent unfinished appointment row, total count }.
   // When a patient has several unfinished registrations we show the most recent one
   // and surface the extra count as a badge. "Most recent" = highest arrivedAt, falling
@@ -419,13 +469,14 @@ export function PatientsClient({
   const noShowByPatient = useMemo(() => {
     const m = new Map<string, { row: NoShowRegRow; count: number }>();
     noShowReg.forEach(r => {
-      const existing = m.get(r.patientId);
+      const key = `${r.patientId}:${r.kind}`;
+      const existing = m.get(key);
       if (!existing) {
-        m.set(r.patientId, { row: r, count: 1 });
+        m.set(key, { row: r, count: 1 });
       } else {
         const tExisting = new Date(existing.row.arrivedAt ?? existing.row.dateTime).getTime();
         const tNew      = new Date(r.arrivedAt      ?? r.dateTime).getTime();
-        m.set(r.patientId, {
+        m.set(key, {
           row:   tNew > tExisting ? r : existing.row,
           count: existing.count + 1,
         });
@@ -436,6 +487,7 @@ export function PatientsClient({
 
 
 
+  const cardTabs = opStatusFilter === "noshowreg" ? NO_SHOW_TABS : DISPENSED_TABS;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to   = Math.min(page * pageSize, total);
@@ -446,8 +498,10 @@ export function PatientsClient({
       diagnosis: diagnosisFilter, diagnosisLat: diagnosisLatFilter,
       complaint: complaintFilter,  complaintLat: complaintLatFilter,
       opStatus: opStatusFilter, sort: sortBy, size: String(pageSize), page: String(page), card: activeCard,
+      tab: tab === "opd" ? "" : tab,
     };
-    const merged = { ...base, ...overrides };
+    // Another card or visit status starts on its first tab
+    const merged = { ...base, ...(overrides.opStatus !== undefined ? { tab: "" } : {}), ...overrides };
     const params = new URLSearchParams();
     if (merged.q)                                   params.set("q",            merged.q);
     if (merged.category)                            params.set("category",     merged.category);
@@ -459,10 +513,14 @@ export function PatientsClient({
     if (merged.complaintLat)                        params.set("complaintLat", merged.complaintLat);
     if (merged.opStatus)                            params.set("opStatus",     merged.opStatus);
     if (merged.card)                                params.set("card",         merged.card);
+    if (merged.tab)                                 params.set("tab",          merged.tab);
     if (merged.sort && merged.sort !== "lastvisit") params.set("sort",         merged.sort);
     if (merged.size && merged.size !== "25")        params.set("size",         merged.size);
     if (merged.page && merged.page !== "1")         params.set("page",         merged.page);
-    startTransition(() => router.push(`/patients${params.toString() ? `?${params}` : ""}`));
+    startTransition(() => {
+      setShownTab((merged.tab || "opd") as LibraryTab);
+      router.push(`/patients${params.toString() ? `?${params}` : ""}`);
+    });
   }
 
   function clearAllFilters() {
@@ -493,6 +551,9 @@ export function PatientsClient({
     if (diagnosisLatFilter) params.set("diagnosisLat", diagnosisLatFilter);
     if (complaintFilter)    params.set("complaint",    complaintFilter);
     if (complaintLatFilter) params.set("complaintLat", complaintLatFilter);
+    if (opStatusFilter && opStatusFilter !== "dispensed") params.set("opStatus", opStatusFilter);
+    if (activeCard)      params.set("card",          activeCard);
+    if (tab !== "opd")   params.set("tab",           tab);
     if (sortBy !== "lastvisit") params.set("sort", sortBy);
     if (pageSize !== 25)        params.set("size", String(pageSize));
     if (p !== 1)                params.set("page", String(p));
@@ -782,12 +843,22 @@ export function PatientsClient({
 
 
           {/* Patient list — queue style */}
-          <div className="surface-card overflow-x-auto">
+          <div>
+          {tabCounts && (
+            <BrowserTabs label={opStatusFilter === "noshowreg" ? "No Show Registry" : opStatusFilter === "dispensed" ? "Dispensed today" : "Total dispensed"} active={shownTab}
+              onSelect={(key) => navigate({ tab: key === "opd" ? "" : key, page: "1" })}
+              tabs={cardTabs.map((t) => ({ ...t, count: tabCounts[t.key] ?? 0, hint: tabHint(t.key, opStatusFilter) }))} />
+          )}
+          <div className={`surface-card overflow-x-auto transition-opacity ${shownTab !== tab ? "opacity-50" : ""}`} style={tabCounts && shownTab === cardTabs[0].key ? { borderTopLeftRadius: 0 } : undefined}>
             {patients.length === 0 ? (
               <div className="py-16 text-center">
                 <Users size={36} className="mx-auto text-[var(--color-ink-300)] mb-3" />
                 <p className="text-label sm:text-sm font-medium text-[var(--color-ink-500)]">
-                  {q || categoryFilter || sexFilter || hospitalFilter || diagnosisFilter || complaintFilter || opStatusFilter
+                  {tab === "ipd" && activeFilters === (opStatusFilter === "dispensed" ? 0 : 1)
+                    ? `No patients sent from IPD${opStatusFilter === "dispensed" ? " today" : " yet"}.`
+                    : opStatusFilter === "noshowreg" && tab !== "total" && activeFilters === 1
+                    ? `No ${NO_SHOW_KIND_LABEL[tab as NoShowKind].toLowerCase()} records.`
+                    : q || categoryFilter || sexFilter || hospitalFilter || diagnosisFilter || complaintFilter || opStatusFilter
                     ? "No patients match the current filters."
                     : "No patients registered yet."}
                 </p>
@@ -818,7 +889,7 @@ export function PatientsClient({
                 )}
                 <div className={(opStatusFilter === "noshowreg" || opStatusFilter === "totaldispensed") ? "text-center" : ""}>
                   <span className="text-micro sm:text-caption font-bold uppercase tracking-wider text-[var(--color-ink-400)]">
-                    {opStatusFilter === "noshowreg" ? "No of No Show Records" : "Visit Times"}
+                    {opStatusFilter === "noshowreg" ? "No of No Show Records" : tab === "ipd" ? "Admission / Discharge" : "Visit Times"}
                   </span>
                 </div>
               </div>
@@ -832,31 +903,35 @@ export function PatientsClient({
 
                   // In No Show Registry mode, pull data from the specific unfinished
                   // appointment — never from the patient's latest completed visit.
-                  const noShowMeta    = opStatusFilter === "noshowreg" ? (noShowByPatient.get(p.id) ?? null) : null;
+                  const noShowMeta    = opStatusFilter === "noshowreg" ? (noShowByPatient.get(`${p.id}:${p.part}`) ?? null) : null;
                   const noShowRow     = noShowMeta?.row   ?? null;
                   const noShowExtras  = noShowMeta?.count ?? 0;
 
                   // Date shown on the card: appointment date for noshowreg, else last dispensed visit
-                  const displayDateStr    = noShowRow ? format(new Date(noShowRow.dateTime), "dd MMM yyyy") : lastVisitStr;
+                  // Listed for their discharge only: the details come from that admission, not the last OPD visit
+                  const ipdOnly = !noShowRow ? p.ipd : null;
+                  const displayDateStr    = noShowRow ? format(new Date(noShowRow.dateTime), "dd MMM yyyy")
+                    : ipdOnly?.dischargedAt ? format(new Date(ipdOnly.dischargedAt), "dd MMM yyyy") : lastVisitStr;
                   // Clinical data: from the unfinished visit in noshowreg, else from the last dispensed visit
-                  const displayComplaint  = noShowRow ? noShowRow.chiefComplaint  : p.chiefComplaint;
-                  const displayDiagnoses  = noShowRow ? noShowRow.diagnoses       : p.diagnoses;
+                  const displayComplaint  = noShowRow ? noShowRow.chiefComplaint  : ipdOnly ? ipdOnly.chiefComplaint : p.chiefComplaint;
+                  const displayDiagnoses  = noShowRow ? noShowRow.diagnoses       : ipdOnly ? ipdOnly.diagnoses      : p.diagnoses;
 
-                  const rawQueueTime  = noShowRow ? noShowRow.arrivedAt : p.queueTime;
-                  const rawFinalTime  = noShowRow ? null                : p.finalizeTime;
+                  const rawQueueTime  = noShowRow ? noShowRow.arrivedAt : ipdOnly ? null : p.queueTime;
+                  const rawFinalTime  = noShowRow || ipdOnly ? null     : p.finalizeTime;
                   const queueTimeStr  = rawQueueTime ? format(new Date(rawQueueTime), "h:mm a") : null;
                   const finalTimeStr  = rawFinalTime ? format(new Date(rawFinalTime), "h:mm a") : null;
                   // Duration only meaningful for completed visits, not unfinished ones
-                  const inClinicStr   = noShowRow ? null : clinicDuration(p.queueTime, p.finalizeTime);
+                  const inClinicStr   = noShowRow || ipdOnly ? null : clinicDuration(p.queueTime, p.finalizeTime);
                   const sexLabel = p.sex.charAt(0).toUpperCase();
                   return (
                     <li
-                      key={p.id}
+                      key={`${p.part}:${p.id}`}
                       className="px-4 py-3 grid items-center gap-4 rounded-xl border border-[var(--color-border)] bg-white transition-colors cursor-pointer hover:bg-[var(--color-surface-sunken)] hover:border-[var(--color-primary-200)] hover:shadow-sm min-w-[560px]"
                       style={{ gridTemplateColumns: opStatusFilter === "noshowreg" ? "2rem 1fr 1fr" : "2rem 1fr 1fr 1fr" }}
                       onClick={() => {
                         const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
-                        const src = activeCard === "total" ? "&source=total-dispensed" : "";
+                        // IPD patients open with their patient file, as from the IPD module
+                        const src = ipdOnly ? "&source=ipd" : activeCard === "total" ? "&source=total-dispensed" : "";
                         router.push(`/patients/${p.udid}?returnTo=${returnTo}${src}`);
                       }}
                     >
@@ -896,6 +971,7 @@ export function PatientsClient({
                               {p.age}y · {sexLabel}{p.mobile ? ` · ${p.mobile}` : ""}
                             </span>
                           </div>
+                          <RelatedPatients people={p.related} tone="light" limit={1} className="mt-1" />
                           {/* Line 3: date + category */}
                           <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                             {displayDateStr && (
@@ -924,6 +1000,9 @@ export function PatientsClient({
                             <ComplaintChips value={displayComplaint} />
                           ) : (
                             <span className="text-caption sm:text-caption italic text-[var(--color-ink-300)]">Complaint not recorded</span>
+                          )}
+                          {p.ipd?.surgery && (
+                            <SurgeryChip eye={p.ipd.laterality} surgery={p.ipd.surgery} anaesthesia={p.ipd.anaesthesia} />
                           )}
                           {displayDiagnoses.length > 0 ? (
                             <div className="flex max-w-full flex-wrap gap-1">
@@ -977,7 +1056,21 @@ export function PatientsClient({
                                   <span className="text-micro font-semibold text-[var(--color-ink-400)] mr-1">Duration</span>{inClinicStr}
                                 </p>
                               ) : null}
-                              {!queueTimeStr && !finalTimeStr && (
+                              {p.ipd && (
+                                <>
+                                  <p className="text-caption text-[var(--color-ink-600)]">
+                                    <span className="text-micro font-semibold text-[var(--color-ink-400)] mr-1">Admitted</span>
+                                    {format(new Date(p.ipd.admittedOn), "dd MMM yyyy")}
+                                  </p>
+                                  {p.ipd.dischargedAt && (
+                                    <p className="text-caption text-[var(--color-ink-600)]">
+                                      <span className="text-micro font-semibold text-sky-600 mr-1">Discharged</span>
+                                      {format(new Date(p.ipd.dischargedAt), "dd MMM yyyy, h:mm a")}
+                                    </p>
+                                  )}
+                                </>
+                              )}
+                              {!queueTimeStr && !finalTimeStr && !p.ipd && (
                                 <span className="text-caption text-[var(--color-ink-300)]">—</span>
                               )}
                             </>
@@ -1056,13 +1149,14 @@ export function PatientsClient({
                 </div>
                 </div>{/* /overflow-x-auto pagination */}
                 <p className="text-label sm:text-sm text-[var(--color-ink-500)]">
-                  Showing <span className="font-semibold text-[var(--color-primary-700)]">{from}–{to}</span> of {total} patients
+                  Showing <span className="font-semibold text-[var(--color-primary-700)]">{from} to {to}</span> of {total} {tab === "total" ? "records" : "patients"}
                   {(q || categoryFilter || sexFilter || hospitalFilter || diagnosisFilter || complaintFilter || opStatusFilter) && (
                     <span className="text-[var(--color-ink-400)] font-normal"> (filtered)</span>
                   )}
                 </p>
               </div>
             )}
+          </div>
           </div>
         </div>
 

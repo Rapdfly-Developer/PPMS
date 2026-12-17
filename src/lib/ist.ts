@@ -60,12 +60,17 @@ export function istTodayStr(now: Date = new Date()): string {
   return new Date(now.getTime() + IST_OFFSET_MIN * 60_000).toISOString().slice(0, 10);
 }
 
+/** The midnight (IST) that ends the day after `now`: when a discharged patient goes to the Patient Library unless sent sooner. */
+export function istEndOfNextDay(now: Date = new Date()): Date {
+  return new Date(istDayRange(istTodayStr(now)).dayStart.getTime() + 2 * 24 * 60 * 60 * 1000);
+}
+
 /** Start and end instants of the current IST calendar day. */
 export function istTodayRange(): { dayStart: Date; dayEnd: Date } {
   return istDayRange(istTodayStr());
 }
 
-/* ── Schedule dates (Hospital Manager calendar, leave, overrides) ─────────────
+/* ── Schedule dates (Manager calendar, leave, overrides) ─────────────
    A schedule row's `date` names an IST calendar day. Rows are written at UTC
    midnight of that day (`scheduleDate`); older rows may sit at IST midnight
    (Generate Month on an IST machine). Both instants fall inside the IST day,

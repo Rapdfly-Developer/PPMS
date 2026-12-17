@@ -21,14 +21,22 @@ const STAGE = (r: { eligibleForSurgery: boolean; fitForSurgery: boolean; surgery
 
 /**
  * The patient's counselling sheet to import into an admission: the most recent
- * one marked Proceed for surgery, else the most recent one of any stage.
+ * one marked Proceed for surgery, else the most recent one of any stage. A
+ * counselling whose operation is already done is never offered again.
  */
 export async function counsellingSheetFor(patientId: string, scope: Prisma.VisitWhereInput): Promise<CounsellingSheet | null> {
   const select = {
     id: true, advisedSurgeryName: true, advisedSurgeryEye: true, advisedSurgeryAnaesthesia: true, advisedSurgeryDate: true, advisedSurgeryImplant: true,
     counsellingRecord: { select: { implant: true, dateOfSurgery: true, eligibleForSurgery: true, fitForSurgery: true, surgeryDeferred: true, reportsValidUntil: true } },
   } as const;
-  const base = { ...scope, patientId, finalizedAt: { not: null }, surgeryAdvised: true, advisedSurgeryName: { not: null } };
+  const used = await prisma.ipdAdmission.findMany({
+    where: { patientId, counsellingVisitId: { not: null }, otCase: { is: { endedAt: { not: null } } } },
+    select: { counsellingVisitId: true },
+  });
+  const base = {
+    ...scope, patientId, finalizedAt: { not: null }, surgeryAdvised: true, advisedSurgeryName: { not: null },
+    NOT: { id: { in: used.flatMap((a) => a.counsellingVisitId ?? []) } },
+  };
   const v =
     (await prisma.visit.findFirst({ where: { ...base, counsellingRecord: { eligibleForSurgery: true } }, orderBy: { date: "desc" }, select })) ??
     (await prisma.visit.findFirst({ where: base, orderBy: { date: "desc" }, select }));
@@ -43,6 +51,17 @@ export async function counsellingSheetFor(patientId: string, scope: Prisma.Visit
     stage: STAGE(v.counsellingRecord),
     reportsValidUntil: v.counsellingRecord?.reportsValidUntil?.toISOString() ?? null,
   };
+}
+
+/** The consents of a file: its own Consents form, else (not saved there yet) the counselling's. */
+export async function consentsOf(admissionId: string): Promise<string | null> {
+  const a = await prisma.ipdAdmission.findUnique({
+    where: { id: admissionId },
+    select: { counsellingVisitId: true, forms: { where: { key: "consents" }, select: { data: true } } },
+  });
+  if (a?.forms[0]) return a.forms[0].data;
+  if (!a?.counsellingVisitId) return null;
+  return (await prisma.counsellingRecord.findUnique({ where: { visitId: a.counsellingVisitId }, select: { consents: true } }))?.consents ?? null;
 }
 
 /**

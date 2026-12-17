@@ -25,6 +25,7 @@ export default async function CounsellingVisitPage({
       canFit={userCan(user, "counselling.fit")}
       canAddInvestigations={userCan(user, "counselling.addInvestigations")}
       canUpload={["counselling.reports", "emr.edit", "emr.labReports.upload", "emr.labReports.edit", "investigations.edit"].some((p) => userCan(user, p))}
+      canPrint={userCan(user, "counselling.print")}
       canViewProfile={userCan(user, "patients.view")}
     />
   );

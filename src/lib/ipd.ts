@@ -91,6 +91,24 @@ export function requiredKeys(type: string, formKeys: string[], fileTabs: string[
   return tabsFor(type, fileTabs).flatMap((f) => (f.key === "education" ? ["education", "diet"] : [f.key])).filter((k) => FREEZABLE_KEYS.includes(k));
 }
 
+/** Tabs that are only viewed in OT: never edited, frozen or verified there. */
+export const OT_VIEW_ONLY_TABS: string[] = ["summary", "treatment"];
+
+/** Tabs of the file that OT does not show among its forms. */
+export const OT_HIDDEN_TABS: string[] = ["postOpNotes"];
+
+/**
+ * Forms to be frozen in OT before Confirm. All of them start frozen and can be unfrozen to edit, except the
+ * Draft OT Notes, which start open and are verified there (see otVerified).
+ */
+export function otRequiredKeys(type: string, formKeys: string[], fileTabs: string[]): string[] {
+  return [
+    ...tabsFor(type, fileTabs).flatMap((f): string[] => (f.key === "education" ? ["education", "diet"] : [f.key]))
+      .filter((k) => !OT_VIEW_ONLY_TABS.includes(k) && !OT_HIDDEN_TABS.includes(k)),
+    ...formKeys.filter(isCustomKey),
+  ];
+}
+
 /** Can the form's main content be changed? (Running logs follow logsOpen.) */
 /**
  * Can the form be changed? Forms the document marks "edit till discharge"

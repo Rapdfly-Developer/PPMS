@@ -691,7 +691,7 @@ async function renderDispenseHtml(data: DispenseSummaryData): Promise<string> {
 }
 
 export async function generateDispensePdf(data: DispenseSummaryData): Promise<Buffer> {
-  return htmlToPdf(await renderDispenseHtml(data));
+  return summaryHtmlToPdf(await renderDispenseHtml(data));
 }
 
 /* ─────────────────────────────────────────────────────────────────────────── */
@@ -828,6 +828,10 @@ async function launchBrowser(): Promise<Browser> {
   // page.evaluate below resolve its generic signature.
   return puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] }) as unknown as Browser;
 }
+
+/** Summaries print every text 2px larger than the template's sizes (the 24px glyph is the stand-in logo, not text). */
+const summaryHtmlToPdf = (html: string): Promise<Buffer> =>
+  htmlToPdf(html.replace(/font-size:(\s*)([\d.]+)px/g, (all, gap: string, px: string) => (px === "24" ? all : `font-size:${gap}${Number(px) + 2}px`)));
 
 export async function htmlToPdf(html: string): Promise<Buffer> {
   const browser = await launchBrowser();
@@ -1467,7 +1471,7 @@ ${d.visit.referralEnabled
 }
 
 export async function generateShortSummaryPdf(data: ShortSummaryData): Promise<Buffer> {
-  return htmlToPdf(await renderShortSummaryHtml(data));
+  return summaryHtmlToPdf(await renderShortSummaryHtml(data));
 }
 
 /* ─────────────────────────────────────────────────────────────────────────── */
@@ -2051,7 +2055,7 @@ ${d.surgicalCounselling ? suiLine("Surgical Counselling", suiSurgicalCounselling
 }
 
 export async function generateFullEmrPdf(data: FullEmrData): Promise<Buffer> {
-  return htmlToPdf(await renderFullEmrHtml(data));
+  return summaryHtmlToPdf(await renderFullEmrHtml(data));
 }
 
 /* ─────────────────────────────────────────────────────────────────────────── */
@@ -2262,7 +2266,7 @@ export async function generateAllVisitsSummaryPdf(visits: any[]): Promise<Buffer
 </body>
 </html>`;
 
-  return htmlToPdf(html);
+  return summaryHtmlToPdf(html);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────── */
@@ -2403,5 +2407,5 @@ export async function generateVisitSummaryPdf(visit: any): Promise<Buffer> {
     investigations: (visit.investigationOrders ?? []).map((o: any) => ({ testName: o.testName, priority: o.priority ?? null, status: o.status ?? null, laterality: o.laterality ?? null, result: printableResult(o.resultRef), notes: o.notes ?? null })),
   };
 
-  return htmlToPdf(await renderFullEmrHtml(data));
+  return summaryHtmlToPdf(await renderFullEmrHtml(data));
 }

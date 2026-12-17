@@ -9,6 +9,7 @@ import {
   CalendarDays, Scissors, UserX, Wallet, Landmark, Building2, HeartHandshake, MoreHorizontal,
 } from "lucide-react";
 import { TealSelect } from "@/components/ui/TealSelect";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { fileHref } from "@/lib/file-href";
 import { PAYMENT_TYPES, paymentTypeOf, type CounsellingStatus } from "@/lib/counselling";
 
@@ -240,19 +241,6 @@ function PatientInfo({ r }: { r: CounsellingRow }) {
   );
 }
 
-/** Surgery as a chip, with the laterality in bold (same style as the complaint and diagnosis chips). */
-function SurgeryChip({ r }: { r: CounsellingRow }) {
-  return (
-    <span className="flex min-w-0 flex-col items-start gap-1">
-      <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 px-2.5 py-0.5 rounded-full border border-[var(--color-primary-200)] bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-medium text-caption break-words">
-        {r.laterality && <span className="clinical-laterality shrink-0">{r.laterality}</span>}
-        {r.surgery}
-        {r.anaesthesia && <><span aria-hidden className="text-[var(--color-primary-300)]">·</span><span className="font-normal italic text-[var(--color-ink-500)]">{r.anaesthesia}</span></>}
-      </span>
-    </span>
-  );
-}
-
 function TentativeDate({ r }: { r: CounsellingRow }) {
   return (
     <span className="text-label sm:text-sm font-semibold text-[var(--color-ink-800)]">
@@ -270,7 +258,7 @@ function PatientRow({ r, onOpen }: { r: CounsellingRow; onOpen: () => void }) {
   return (
     <tr onClick={onOpen} className="border-b border-[var(--color-border)] last:border-0 cursor-pointer transition-colors hover:bg-[var(--color-surface-sunken)]">
       <td className="px-4 py-3"><PatientInfo r={r} /></td>
-      <td className="px-4 py-3"><SurgeryChip r={r} /></td>
+      <td className="px-4 py-3"><SurgeryChip eye={r.laterality} surgery={r.surgery} anaesthesia={r.anaesthesia} /></td>
       <td className="px-4 py-3 whitespace-nowrap"><TentativeDate r={r} /></td>
     </tr>
   );
@@ -286,7 +274,7 @@ function PatientCard({ r }: { r: CounsellingRow }) {
       <PatientInfo r={r} />
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-caption sm:text-xs">
         <span className="text-[var(--color-ink-400)]">Surgery</span>
-        <SurgeryChip r={r} />
+        <SurgeryChip eye={r.laterality} surgery={r.surgery} anaesthesia={r.anaesthesia} />
         <span className="text-[var(--color-ink-400)]">Tentative</span>
         <TentativeDate r={r} />
       </div>

@@ -11,6 +11,7 @@ import { signOut } from "next-auth/react";
 import { markAllRead, markOneRead } from "@/app/(app)/notifications/actions";
 import { searchPatientsAutocomplete, type PatientSearchResult } from "@/app/(app)/patients/actions";
 import { formatComplaintDisplay } from "@/lib/appointment-cc";
+import { stoppedByPage } from "@/lib/leave-check";
 
 const BACK_BTN_CLS =
   "group inline-flex items-center gap-1.5 h-8 pl-3 pr-3 sm:pl-2 sm:pr-3 rounded-lg border border-[var(--color-border)] bg-white text-label sm:text-sm font-medium text-[var(--color-ink-600)] hover:text-[var(--color-primary-700)] hover:border-[var(--color-primary-300)] hover:bg-[var(--color-primary-50)] active:scale-[0.97] transition-all duration-150";
@@ -118,7 +119,7 @@ function BellDropdown({ items, onRead, onMarkAll, dropdownRef, style }: {
                 onClick={async () => {
                   onRead(item.id);
                   await markOneRead(item.id);
-                  router.push("/notifications");
+                  if (!stoppedByPage("/notifications")) router.push("/notifications");
                 }}
               >
                 <span className="mt-0.5 shrink-0 w-7 h-7 rounded-full bg-[var(--color-primary-50)] flex items-center justify-center">
@@ -286,12 +287,14 @@ export function TopBar({ name, role }: { name: string; role: string }) {
     const highlighted = acIndex >= 0 ? acResults[acIndex] : null;
     if (highlighted) {
       setAcOpen(false);
-      router.push(highlighted.visitId
+      const href = highlighted.visitId
         ? `/emr/${highlighted.udid}?visit=${highlighted.visitId}`
-        : `/patients/${highlighted.udid}`);
+        : `/patients/${highlighted.udid}`;
+      if (!stoppedByPage(href)) router.push(href);
     } else if (q.trim()) {
       setAcOpen(false);
-      router.push(`/patients?q=${encodeURIComponent(q.trim())}`);
+      const href = `/patients?q=${encodeURIComponent(q.trim())}`;
+      if (!stoppedByPage(href)) router.push(href);
     }
   };
 
@@ -409,9 +412,10 @@ export function TopBar({ name, role }: { name: string; role: string }) {
                       onMouseDown={(e) => {
                         e.preventDefault();
                         setAcOpen(false);
-                        router.push(r.visitId
+                        const href = r.visitId
                           ? `/emr/${r.udid}?visit=${r.visitId}`
-                          : `/patients/${r.udid}`);
+                          : `/patients/${r.udid}`;
+                        if (!stoppedByPage(href)) router.push(href);
                       }}
                       className={`w-full text-left px-3 py-2 flex flex-col gap-0.5 transition-colors ${
                         i === acIndex

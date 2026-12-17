@@ -2,6 +2,8 @@ import { requirePermission, userCan } from "@/lib/rbac";
 import { canRecordRefraction } from "@/lib/refraction-access";
 import { getStaffHospitalId } from "@/lib/booking-scope";
 import { prisma } from "@/lib/prisma";
+import { loadRelatedPatients } from "@/lib/related-patients";
+import { RelatedPatients } from "@/components/ui/RelatedPatients";
 import { istTodayRange, istTodayStr, istDayRange } from "@/lib/ist";
 import { notFound, redirect } from "next/navigation";
 import { Card } from "@/components/ui/Card";
@@ -95,6 +97,7 @@ export default async function PatientDetailedEMR({
   });
 
   if (!patient) notFound();
+  const related = (await loadRelatedPatients([patient.id])).get(patient.id) ?? [];
 
   if (user.role === "DOCTOR") {
     // Allow access if patient is registered to this doctor, OR if this doctor has any appointment/visit with them
@@ -513,6 +516,8 @@ export default async function PatientDetailedEMR({
                     </span>
                   ) : null}
                 </div>
+
+                <RelatedPatients people={related} canOpen={userCan(user, "patients.view")} className="mt-1" />
 
                 {/* Chief complaint */}
                 {activeVisit?.generalExam?.chiefComplaint && (

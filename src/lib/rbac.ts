@@ -108,6 +108,7 @@ const HOME_CANDIDATES: [string, string][] = [
   ["/ot",           "ot.view"],
   ["/patients",     "patients.view"],
   ["/analytics",    "reports.view"],
+  ["/hospital-manager", "manager.usersLog"],
   ["/settings",     "settings.view"],
 ];
 

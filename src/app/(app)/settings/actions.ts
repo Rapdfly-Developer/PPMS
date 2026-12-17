@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { writeAudit } from "@/lib/audit";
 import { requireAnyPermission, requireRole, scopeDoctorId } from "@/lib/rbac";
 import { getStaffHospitalId } from "@/lib/booking-scope";
 import { doctorManagesUser } from "@/lib/staff-scope";
@@ -35,6 +36,7 @@ export async function updateHospitalSettings(
     },
   });
 
+  await writeAudit(user.id, "Hospital", hospitalId, "HOSPITAL_UPDATED", {}, { moduleName: "Settings", hospitalId: hospitalId });
   revalidatePath("/settings");
   return {};
 }
@@ -180,6 +182,7 @@ export async function updateHospital(
     return { error: "Could not update hospital." };
   }
 
+  await writeAudit(authUser.id, "Hospital", hospitalId, "HOSPITAL_UPDATED", {}, { moduleName: "Settings", hospitalId: hospitalId });
   revalidatePath("/settings");
   return {};
 }
@@ -205,6 +208,7 @@ export async function saveHospitalLogo(
   }
 
   await prisma.hospital.update({ where: { id: hospitalId }, data: { logoUrl } });
+  await writeAudit(authUser.id, "Hospital", hospitalId, "HOSPITAL_LOGO_CHANGED", {}, { moduleName: "Settings", hospitalId: hospitalId });
   revalidatePath("/settings");
   return {};
 }
@@ -222,6 +226,7 @@ export async function toggleHospitalLink(
     data: { active },
   });
 
+  await writeAudit(authUser.id, "Hospital", hospitalId, active ? "HOSPITAL_ON" : "HOSPITAL_OFF", {}, { moduleName: "Settings", hospitalId });
   revalidatePath("/settings");
   return {};
 }
@@ -232,7 +237,7 @@ export async function updateUser(
   userId: string,
   data: { name?: string; email?: string; mobile?: string; newPassword?: string }
 ): Promise<{ error?: string }> {
-  await requireRole("DOCTOR");
+  const me = await requireRole("DOCTOR");
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -274,6 +279,7 @@ export async function updateUser(
     return { error: "Could not update user." };
   }
 
+  await writeAudit(me.id, "User", userId, "USER_UPDATED", { detail: [user.username, data.newPassword && "password changed"].filter(Boolean).join(" · ") }, { moduleName: "Settings" });
   revalidatePath("/settings");
   return {};
 }
@@ -282,7 +288,7 @@ export async function deleteUser(userId: string): Promise<{ error?: string }> {
   const me = await requireRole("DOCTOR");
   if (!(await doctorManagesUser(scopeDoctorId(me), userId))) return { error: "User not found." };
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, username: true } });
   if (!user) return { error: "User not found." };
   if (user.role === "DOCTOR") return { error: "Cannot delete a doctor account." };
 
@@ -292,6 +298,7 @@ export async function deleteUser(userId: string): Promise<{ error?: string }> {
     return { error: "Could not delete user." };
   }
 
+  await writeAudit(me.id, "User", userId, "USER_DELETED", { detail: user.username }, { moduleName: "Settings" });
   revalidatePath("/settings");
   return {};
 }
@@ -300,11 +307,12 @@ export async function toggleUserActive(userId: string, active: boolean): Promise
   const me = await requireRole("DOCTOR");
   if (!(await doctorManagesUser(scopeDoctorId(me), userId))) return { error: "User not found." };
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, username: true } });
   if (!user) return { error: "User not found." };
   if (user.role === "DOCTOR") return { error: "Cannot deactivate a doctor account." };
 
   await prisma.user.update({ where: { id: userId }, data: { active } });
+  await writeAudit(me.id, "User", userId, active ? "USER_ON" : "USER_OFF", { detail: user.username }, { moduleName: "Settings" });
   revalidatePath("/settings");
   return {};
 }
@@ -345,6 +353,7 @@ export async function saveAppointmentSettings(data: {
       },
     },
   });
+  await writeAudit(user.id, "Doctor", doctor.id, "APPOINTMENT_SETTINGS", {}, { moduleName: "Settings" });
   revalidatePath("/settings");
   return {};
 }
@@ -365,6 +374,7 @@ export async function saveNotificationSettings(
 
   const clean = Object.fromEntries(NOTIFICATION_KEYS.map((k) => [k, data[k] === true]));
   await prisma.doctor.update({ where: { id: doctor.id }, data: { notificationSettings: clean } });
+  await writeAudit(user.id, "Doctor", doctor.id, "NOTIFICATION_SETTINGS", {}, { moduleName: "Settings" });
   revalidatePath("/settings");
   return {};
 }
@@ -420,6 +430,7 @@ export async function saveDoctorProfile(
     return { error: "Could not save profile." };
   }
 
+  await writeAudit(user.id, "Doctor", doctor.id, "PROFILE_UPDATED", {}, { moduleName: "Settings" });
   revalidatePath("/settings");
   return {};
 }
@@ -442,7 +453,7 @@ export async function createUserDirect(data: {
   name: string; username: string; password: string;
   role: string; hospitalId: string; mobile?: string;
 }): Promise<{ error?: string }> {
-  await requireRole("DOCTOR");
+  const me = await requireRole("DOCTOR");
 
   if (!data.name.trim() || !data.username.trim()) return { error: "Name and username are required." };
   if (data.password.length < 6) return { error: "Password must be at least 6 characters." };
@@ -467,6 +478,7 @@ export async function createUserDirect(data: {
     data: { userId: user.id, hospitalId: data.hospitalId, name: data.name.trim(), mobile: data.mobile?.trim() || null },
   });
 
+  await writeAudit(me.id, "User", user.id, "USER_CREATED", { detail: user.username }, { moduleName: "Settings", hospitalId: data.hospitalId });
   revalidatePath("/settings");
   return {};
 }
@@ -1098,5 +1110,6 @@ export async function changeOwnPassword(
 
   const newHash = await bcrypt.hash(newPassword, 10);
   await prisma.user.update({ where: { id: session.user.id }, data: { passwordHash: newHash } });
+  await writeAudit(session.user.id, "User", session.user.id, "PASSWORD_CHANGED", {}, { moduleName: "Settings" });
   return {};
 }

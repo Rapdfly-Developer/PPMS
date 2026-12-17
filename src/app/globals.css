@@ -121,6 +121,9 @@
   --color-clinical-diagnosis-bg: #FFF1F3;
   --color-clinical-diagnosis-border: #F0C6CE;
   --color-clinical-diagnosis-text: #96384B;
+  --color-clinical-surgery-bg: #EFF6FD;
+  --color-clinical-surgery-border: #BFD9F0;
+  --color-clinical-surgery-text: #1F5A92;
 
   --shadow-soft: 0 1px 2px rgba(20,36,43,0.04), 0 2px 8px rgba(20,36,43,0.06);
   --shadow-lifted: 0 4px 12px rgba(20,36,43,0.08), 0 1px 3px rgba(20,36,43,0.06);
@@ -141,6 +144,13 @@
   color: var(--color-clinical-diagnosis-text);
   background: var(--color-clinical-diagnosis-bg);
   border-color: var(--color-clinical-diagnosis-border);
+  font-weight: 500;
+}
+
+.clinical-surgery-chip {
+  color: var(--color-clinical-surgery-text);
+  background: var(--color-clinical-surgery-bg);
+  border-color: var(--color-clinical-surgery-border);
   font-weight: 500;
 }
 
@@ -170,6 +180,13 @@
   color: #FFD4DB;
   background: rgba(244, 63, 94, 0.14);
   border-color: rgba(251, 113, 133, 0.28);
+  font-weight: 500;
+}
+
+.clinical-surgery-chip-dark {
+  color: #DCEDFF;
+  background: rgba(96, 165, 250, 0.22);
+  border-color: rgba(147, 197, 253, 0.45);
   font-weight: 500;
 }
 
@@ -275,6 +292,21 @@
 
   /* Uppercase micro-labels only; 0.1em read as shouting at 11px. */
   --tracking-widest: 0.08em;
+}
+
+/* Summaries and Overviews: every text size 2px larger, nothing else changed.
+   The text-* utilities read these variables, so the class on a summary's
+   wrapper is enough. */
+.summary-text {
+  --text-micro:      calc(0.6875rem + 2px);
+  --text-caption:    calc(0.75rem + 2px);
+  --text-label:      calc(0.8125rem + 2px);
+  --text-body:       calc(0.875rem + 2px);
+  --text-heading-sm: calc(1rem + 2px);
+  --text-xs:         calc(0.75rem + 2px);
+  --text-sm:         calc(0.875rem + 2px);
+  --text-base:       calc(1rem + 2px);
+  --text-lg:         calc(1.125rem + 2px);
 }
 
 /* ── Layout utilities ──────────────────────────────────────────────────────

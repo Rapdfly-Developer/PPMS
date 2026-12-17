@@ -111,7 +111,7 @@ export async function cancelAllAppointmentsOnDate(dateString: string): Promise<v
   const end = new Date(start);
   end.setHours(23, 59, 59, 999);
 
-  await prisma.appointment.updateMany({
+  const { count } = await prisma.appointment.updateMany({
     where: {
       hospitalId: user.hospitalId!,
       dateTime: { gte: start, lte: end },
@@ -120,6 +120,7 @@ export async function cancelAllAppointmentsOnDate(dateString: string): Promise<v
     data: { status: "CANCELLED" },
   });
 
+  await writeAudit(user.id, "Hospital", user.hospitalId!, "CANCELLED_ALL", { detail: `${count} appointment${count === 1 ? "" : "s"} on ${dateString}` }, { moduleName: "Appointment", actionType: "UPDATE", hospitalId: user.hospitalId });
   revalidatePath("/appointments");
   revalidatePath("/dashboard");
 }
@@ -349,7 +350,7 @@ export async function scheduleNextSlot(
   date: string,
   time: string
 ): Promise<{ error?: string } | void> {
-  const { hospitalId } = await requireStaffHospital("schedule");
+  const { user, hospitalId } = await requireStaffHospital("schedule");
 
   const source = await prisma.appointment.findUnique({
     where: { id: fromAppointmentId },
@@ -399,6 +400,7 @@ export async function scheduleNextSlot(
     },
   });
 
+  await writeAudit(user.id, "Appointment", appt.id, "CREATE", { dateTime }, { moduleName: "Appointment", actionType: "CREATE", hospitalId });
   revalidatePath("/appointments");
   revalidatePath("/dashboard");
 }

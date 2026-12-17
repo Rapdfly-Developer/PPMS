@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { writeAudit } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { parseCounsellingImplant, type CounsellingImplant } from "@/lib/counselling-sheets";
+import { BEFORE_OPERATION, verifyAgainInOt } from "@/lib/surgery-lock";
 
 type Scope = Record<string, unknown>;
 
@@ -62,6 +63,15 @@ export async function saveDrugAllergy(opts: {
   revalidatePath("/ipd", "layout");
 }
 
+/* ── Surgery date ──────────────────────────────────────────────────────── */
+
+/** Counselling's surgery date into the IPD file made from it (and so the OT list), until the operation is done. */
+export async function syncSurgeryDate(counsellingVisitId: string, date: Date | null) {
+  await prisma.ipdAdmission.updateMany({ where: { counsellingVisitId, ...BEFORE_OPERATION }, data: { surgeryDate: date } });
+  revalidatePath("/ipd", "layout");
+  revalidatePath("/ot", "layout");
+}
+
 /* ── Implant ───────────────────────────────────────────────────────────── */
 
 /**
@@ -74,7 +84,13 @@ export async function syncImplantName(visitId: string, implant: string | null, f
   } else {
     await prisma.visit.update({ where: { id: visitId }, data: { advisedSurgeryImplant: implant } });
   }
-  await prisma.ipdAdmission.updateMany({ where: { counsellingVisitId: visitId, status: { not: "DISCHARGED" } }, data: { implant } });
+  const files = (await prisma.ipdAdmission.findMany({ where: { counsellingVisitId: visitId, ...BEFORE_OPERATION }, select: { id: true, implant: true } }))
+    .filter((a) => (a.implant ?? null) !== (implant ?? null)).map((a) => a.id);
+  if (files.length) {
+    await prisma.ipdAdmission.updateMany({ where: { id: { in: files } }, data: { implant } });
+    await verifyAgainInOt(files);
+    revalidatePath("/ot", "layout");
+  }
   revalidatePath("/emr/[udid]", "page");
   revalidatePath("/counselling", "layout");
   revalidatePath("/ipd", "layout");
@@ -84,8 +100,9 @@ const IMPLANT_KEYS = Object.keys(parseCounsellingImplant(null)) as (keyof Counse
 
 /** Counselling's implant details into the IPD Implant form (saved, not frozen); the ward's checks stay. */
 export async function syncImplantToIpd(visitId: string, details: unknown) {
-  const admissions = await prisma.ipdAdmission.findMany({ where: { counsellingVisitId: visitId, status: { not: "DISCHARGED" } }, select: { id: true } });
+  const admissions = await prisma.ipdAdmission.findMany({ where: { counsellingVisitId: visitId, ...BEFORE_OPERATION }, select: { id: true } });
   if (!admissions.length) return;
+  await verifyAgainInOt(admissions.map((a) => a.id));
   const c = parseCounsellingImplant(JSON.stringify(details ?? {}));
   for (const a of admissions) {
     const form = await prisma.ipdForm.findUnique({ where: { admissionId_key: { admissionId: a.id, key: "implant" } } });

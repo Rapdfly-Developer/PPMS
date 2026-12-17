@@ -109,6 +109,35 @@ export const P = {
   FOLLOWUPS_VIEW:          "followups.view",
   FOLLOWUPS_EDIT:          "followups.edit",
 
+  // Counselling (surgery)
+  COUNSELLING_VIEW:        "counselling.view",
+  COUNSELLING_EDIT:        "counselling.edit",
+  COUNSELLING_REPORTS:     "counselling.reports",
+  COUNSELLING_ADD_INV:     "counselling.addInvestigations",
+  COUNSELLING_FIT:         "counselling.fit",
+  COUNSELLING_PRINT:       "counselling.print",
+
+  // IPD (in-patient)
+  IPD_VIEW:                "ipd.view",
+  IPD_ADMIT:               "ipd.admit",
+  IPD_EDIT:                "ipd.edit",
+  IPD_DOCTOR_NOTES:        "ipd.doctorNotes",
+  IPD_SHIFT_OT:            "ipd.shiftOt",
+  IPD_DISCHARGE:           "ipd.discharge",
+  IPD_PRINT:               "ipd.print",
+
+  // OT
+  OT_VIEW:                 "ot.view",
+  OT_ARRANGE:              "ot.arrange",
+  OT_VERIFY:               "ot.verify",
+  OT_OPERATE:              "ot.operate",
+  OT_NOTES:                "ot.notes",
+  OT_SHIFT_WARD:           "ot.shiftWard",
+  OT_PRINT:                "ot.print",
+
+  // Manager: Users log
+  MANAGER_USERS_LOG:       "manager.usersLog",
+
   // Settings — Plugins & Hospital
   PLUGINS_MANAGE:          "plugins.manage",
   HOSPITAL_MANAGE:         "hospital.manage",

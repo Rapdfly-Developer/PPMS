@@ -125,7 +125,7 @@ export function BookAppointmentForm({
   const [sinceNum,   setSinceNum]   = useState("");
   const [sinceUnit,  setSinceUnit]  = useState("days");
   const [bookedCounts, setBookedCounts] = useState<Record<string, number>>({});
-  // The doctor's real sessions (Hospital Manager calendar, extensions, overrides, leave —
+  // The doctor's real sessions (Manager calendar, extensions, overrides, leave:
   // the same schedule the server checks): for the chosen date, and for today (walk-ins).
   type BookingSession = Awaited<ReturnType<typeof getBookingSessions>>[number];
   const [daySessions, setDaySessions]     = useState<BookingSession[]>([]);

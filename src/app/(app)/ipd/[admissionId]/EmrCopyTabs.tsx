@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, PenLine } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useUnsaved } from "./LeaveGuard";
 import { EmrActionsProvider, type EmrActions } from "@/app/(app)/emr/[udid]/EmrActionsContext";
 import { GeneralExamTab } from "@/app/(app)/emr/[udid]/GeneralExamTab";
 import { OphthalmicExamTab } from "@/app/(app)/emr/[udid]/OphthalmicExamTab";
@@ -55,9 +56,28 @@ export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, or
   const [error, setError] = useState("");
   const [askDiscard, setAskDiscard] = useState(false);
 
+  // For the leave prompt: what the user did here. The tabs also write to the draft on their own when they
+  // open, so until the user types or clicks something those writes only move the starting point.
+  const typed = useRef(false);
+  const clicked = useRef(false);
+  const lastClick = useRef(0);
+  const base = useRef<EmrCopy>(seed);
+  const edited = () => typed.current || addedRef.current.length > 0 || stopRef.current.length > 0
+    // A click reaches the draft a moment later (the tabs wait before saving)
+    || (clicked.current && (Date.now() - lastClick.current < 2000 || JSON.stringify(copyRef.current) !== JSON.stringify(base.current)));
+  // Set while leaving waits for the note to be signed
+  const signed = useRef<((error?: string) => void) | null>(null);
+  const recheck = useUnsaved({
+    label: noteId ? "Doctor's note (edited)" : "Doctor's note",
+    hint: "Save will finalize and sign it",
+    dirty: edited,
+    save: () => new Promise((resolve) => { signed.current = resolve; setError(""); setFlushing(true); }),
+  });
+
   // Edits only change the draft
   const run = useCallback(async (op: CopyOp) => {
     copyRef.current = applyCopyOp(copyRef.current, op);
+    if (!typed.current && !clicked.current) base.current = copyRef.current;
     setCopy(copyRef.current);
   }, []);
 
@@ -157,10 +177,13 @@ export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, or
     const t = setTimeout(async () => {
       setSaving(true);
       const meds: NoteMedChanges = { add: addedRef.current.map(({ tempId: _t, ...m }) => m), stopIds: stopRef.current };
-      const r = await finalizeDoctorNote(admissionId, noteId, copyRef.current, meds);
+      const r = await finalizeDoctorNote(admissionId, noteId, copyRef.current, meds)
+        .catch(() => ({ error: "Could not save the note. Check the connection and try again." }));
       setSaving(false);
       setFlushing(false);
       if (r.error) setError(r.error); else onDone();
+      signed.current?.(r.error);
+      signed.current = null;
     }, 150);
     return () => clearTimeout(t);
   }, [flushing, admissionId, noteId, onDone]);
@@ -175,12 +198,18 @@ export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, or
     <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
       <div className="flex gap-5 border-b border-[var(--color-border)] px-4">
         {TABS.map((t) => (
-          <button key={t.key} type="button" onClick={() => setTab(t.key)}
+          <button key={t.key} type="button" onClick={() => { if (!edited()) clicked.current = false; setTab(t.key); }}
             className={`-mb-px border-b-2 py-2.5 text-xs font-semibold transition-colors ${tab === t.key ? "border-[var(--color-ink-900)] text-[var(--color-ink-900)]" : "border-transparent text-[var(--color-ink-400)] hover:text-[var(--color-ink-700)]"}`}>{t.label}</button>
         ))}
       </div>
 
-      <div className="p-4">
+      {/* Investigations save on their own, so only the other tabs count as note edits */}
+      <div className="p-4"
+        onInput={() => { if (tab === "investigations") return; typed.current = true; recheck(); }}
+        onClick={(e) => {
+          if (tab === "investigations" || !(e.target as Element).closest("button:not([aria-expanded]), label, input, [role=button]")) return;
+          clicked.current = true; lastClick.current = Date.now(); recheck();
+        }}>
         {error && <p className="mb-2 text-xs text-red-600">{error}</p>}
         {!flushing && (
           <EmrActionsProvider value={{ actions, ipd }}>

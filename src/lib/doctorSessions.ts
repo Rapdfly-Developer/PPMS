@@ -3,7 +3,7 @@ import { istDayRange, istTodayStr, istHHMM, istMonthWindow } from "@/lib/ist";
 
 /**
  * A doctor's working session at one hospital on one date (IST wall-clock times).
- * Sessions come from the schedule the doctor manages in Hospital Manager:
+ * Sessions come from the schedule the doctor manages in Manager:
  *   leave / holiday           → no sessions that day
  *   generated calendar month  → that day's calendar entries (incl. edits / extensions)
  *   otherwise                 → single-day override, else monthly plan, else weekly template
@@ -64,7 +64,7 @@ export async function getDoctorSessions(doctorId: string, dateStr: string, hospi
 
   let base: DoctorSession[];
   if (monthGenerated > 0) {
-    // A generated month is authoritative: it is exactly what Hospital Manager's calendar shows.
+    // A generated month is authoritative: it is exactly what Manager's calendar shows.
     base = generated.map((g) => ({ hospitalId: g.hospitalId, startTime: g.startTime, endTime: g.endTime, source: "generated", generatedId: g.id, slotMins: g.slotMins, maxPatients: g.maxPatients }));
   } else if (indiv.length > 0) {
     base = indiv.map((i) => ({ hospitalId: i.hospitalId, startTime: i.startTime, endTime: i.endTime, source: "individual", slotMins: i.slotMins, maxPatients: i.maxPatients }));

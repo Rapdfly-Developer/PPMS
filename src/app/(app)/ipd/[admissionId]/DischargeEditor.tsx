@@ -8,7 +8,7 @@ import { fileHref } from "@/lib/file-href";
 import { ChipRow, SuggestField, removeLine } from "./customOptions";
 import { FIELD_OPTIONS as FO, type FieldOptions } from "@/lib/ipd-field-options";
 import { DISCHARGE_TYPES, courseFromFile, durationEnd, invListFromOrders, medsFromDrugs, type DischargeData, type DischargeMed } from "@/lib/ipd";
-import { SurgeryInline } from "@/components/ui/SurgeryInline";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { CourseTimeline } from "./CourseTimeline";
 import { WeekdayHint } from "@/components/ui/WeekdayHint";
 import { MedicationEntry } from "@/components/emr/MedicationEntry";
@@ -18,6 +18,7 @@ import { fromLastNote, type EmrSummaryMode, type LastDoctorNote, type NoteSummar
 import { NoteSummaryFixed } from "./NoteSummary";
 import { DischargePrintButton } from "./DischargePrintPreview";
 import type { DischargeHeader } from "./DischargeDocument";
+import { drName } from "@/lib/doctor-name";
 
 /* ── Styling ───────────────────────────────────────────────────────────── */
 
@@ -37,6 +38,7 @@ export interface DischargeContext {
   signed: { by: string; at: string } | null;
   /** The draft built from the file, used to fill a section when it is added. */
   draft: DischargeData;
+  canPrint: boolean;
   /** The patient's latest EMR visit, for the EMR summary section. */
   latestVisit: LatestVisit | null;
   /** The last doctor's note before discharge: Condition at discharge, and where medicines, advice and follow-up come from. */
@@ -439,7 +441,7 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
               </div>
               <div className={tileCls}>
                 <p className={tileLbl}>Consultant</p>
-                <p className="text-[13px] font-semibold text-[var(--color-ink-800)]">{s.consultant || "-"}</p>
+                <p className="text-[13px] font-semibold text-[var(--color-ink-800)]">{drName(s.consultant) || "-"}</p>
               </div>
             </Block>
     ),
@@ -529,9 +531,8 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
                 {/* One line: eye, surgery (+ implant), anaesthesia, surgeon, date */}
                 <div className={`${span2} rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 px-4 py-3`}>
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-[var(--color-ink-800)]">
-                    <span className="font-bold text-[var(--color-ink-900)]"><SurgeryInline eye={s.procedure.eye} surgery={s.procedure.name} implant={s.procedure.implant} /></span>
-                    {s.procedure.anaesthesia && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="italic">{s.procedure.anaesthesia}</span></>}
-                    {s.procedure.surgeon && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{s.procedure.surgeon}</span></>}
+                    <SurgeryChip eye={s.procedure.eye} surgery={s.procedure.name} implant={s.procedure.implant} anaesthesia={s.procedure.anaesthesia} />
+                    {s.procedure.surgeon && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{drName(s.procedure.surgeon)}</span></>}
                     {s.procedure.date && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{fmtDay(`${s.procedure.date}T00:00:00+05:30`)}</span></>}
                   </p>
                   {s.procedure.events && <p className="mt-1.5 text-xs font-semibold text-[var(--color-ink-500)]">Events <b className="text-[var(--color-ink-800)]">{s.procedure.events}</b></p>}
@@ -683,7 +684,7 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
               <div className={span2}>
                 {ctx.signed ? (
                   <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-                    <ShieldCheck size={16} /> Signed electronically by Dr. {ctx.signed.by} · {new Date(ctx.signed.at).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} · verified by OTP
+                    <ShieldCheck size={16} /> Signed electronically by {drName(ctx.signed.by)} · {new Date(ctx.signed.at).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} · verified by OTP
                   </div>
                 ) : (
                   <p className="text-sm text-[var(--color-ink-500)]">The consultant signs with an OTP at discharge. The printed copy has a line for the patient or attendant to acknowledge the advice.</p>
@@ -718,8 +719,8 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
         )}
         {/* Print: a preview of the A4 summary as it stands now, with the option to print it */}
         <div className="mb-1 ml-auto shrink-0 pl-2">
-          <DischargePrintButton s={s} h={ctx.header}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1 text-xs font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-surface-sunken)]" />
+          {ctx.canPrint && <DischargePrintButton s={s} h={ctx.header}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1 text-xs font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-surface-sunken)]" />}
         </div>
       </div>
 

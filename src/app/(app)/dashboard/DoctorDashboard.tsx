@@ -3,13 +3,13 @@ import { format } from "date-fns";
 import { redirect } from "next/navigation";
 import type { SessionUser } from "@/lib/rbac";
 import { istTodayRange, istParts, toISTWall } from "@/lib/ist";
-import { DashboardClient } from "./DashboardClient";
+import { DashboardClient, type DashboardProps } from "./DashboardClient";
 
 export async function DoctorDashboard({
-  user, doctorId, returnTo,
+  user, doctorId, returnTo, ipdRows, otRows,
 }: {
   user: SessionUser; doctorId: string; tab?: string; returnTo?: string;
-}) {
+} & Pick<DashboardProps, "ipdRows" | "otRows">) {
   const now        = new Date();
   const { dayStart, dayEnd } = istTodayRange();
   const todayWeekday = istParts(now).weekday;
@@ -131,6 +131,8 @@ export async function DoctorDashboard({
       newEncounterHref="/appointments/new"
       newEncounterLabel="Add Walk-in"
       returnTo={returnTo}
+      ipdRows={ipdRows}
+      otRows={otRows}
     />
   );
 }

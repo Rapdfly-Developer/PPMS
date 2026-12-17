@@ -3,19 +3,20 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { format, isSameDay, isSameMonth, startOfMonth } from "date-fns";
 import {
-  addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, isSameMonth, startOfMonth, startOfWeek,
-} from "date-fns";
-import {
-  BedDouble, Search, Filter, X, User, CalendarDays, ChevronRight, ChevronLeft, Scissors, Activity, Stethoscope, Clock, Layers,
+  BedDouble, LogOut, Search, Filter, X, User, CalendarDays, Scissors, Activity, Stethoscope, Clock, Layers,
 } from "lucide-react";
 import { TealSelect } from "@/components/ui/TealSelect";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
+import { CalendarPatientRow, PatientCalendar, type MarkStyle } from "@/components/ui/PatientCalendar";
 import { fileHref } from "@/lib/file-href";
 import { ADMISSION_TYPE_LABEL, IPD_STATUS_LABEL, admissionTypeText } from "@/lib/ipd";
 import { UpcomingList, type UpcomingRow } from "./UpcomingList";
 
 export interface IpdRow {
   id: string;
+  hospital: { id: string; name: string; logoUrl: string | null };
   patient: { id: string; name: string; udid: string; uhid: string | null; age: number; sex: string; mobile: string | null; photoUrl: string | null };
   doctor: string;
   diagnoses: { description: string; laterality: string | null }[];
@@ -35,11 +36,13 @@ export interface IpdRow {
   floor: string | null;
   fileNo: string | null;
   status: string;
+  /** In the ward (not in OT), or discharged and not yet in the Patient Library. */
+  inIpd: boolean;
   done: number;
   total: number;
 }
 
-type Card = "TODAY" | "UPCOMING" | "OVERALL";
+type Card = "TODAY" | "UPCOMING" | "DISCHARGED" | "OVERALL";
 const TABS = ["Pre-op", "Post-op", "Conservative", "Overall"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -111,18 +114,10 @@ function SurgeryText({ r }: { r: IpdRow }) {
       </span>
     );
   }
-  return (
-    <span className="flex min-w-0 flex-col items-start gap-1">
-      <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 px-2.5 py-0.5 rounded-full border border-[var(--color-primary-200)] bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-medium text-caption break-words">
-        {r.laterality && <span className="clinical-laterality shrink-0">{r.laterality}</span>}
-        {surgery}
-        {r.anaesthesia && <><span aria-hidden className="text-[var(--color-primary-300)]">·</span><span className="font-normal italic text-[var(--color-ink-500)]">{r.anaesthesia}</span></>}
-      </span>
-    </span>
-  );
+  return <SurgeryChip eye={r.laterality} surgery={surgery} anaesthesia={r.anaesthesia} />;
 }
 
-function Dates({ r }: { r: IpdRow }) {
+function Dates({ r, left }: { r: IpdRow; left?: boolean }) {
   const line = (label: string, v: string | null) => (
     <span className="block text-caption text-[var(--color-ink-500)] whitespace-nowrap">
       <span className="inline-block w-9 font-semibold text-[var(--color-ink-400)]">{label}</span>
@@ -133,11 +128,12 @@ function Dates({ r }: { r: IpdRow }) {
     <span className="flex flex-col gap-0.5">
       {line("DOA", day(r.admittedOn))}
       {r.type === "PRE_OP" && line("DOS", day(r.surgeryDate))}
+      {left && line("DOD", day(r.dischargedAt))}
     </span>
   );
 }
 
-function PatientCell({ r }: { r: IpdRow }) {
+function PatientCell({ r, left }: { r: IpdRow; left?: boolean }) {
   return (
     <div className="flex items-center gap-2.5 min-w-0">
       <Avatar r={r} />
@@ -148,6 +144,7 @@ function PatientCell({ r }: { r: IpdRow }) {
           <span className="text-micro sm:text-caption text-[var(--color-ink-400)]">
             {r.patient.age}y · {SEX_SHORT[r.patient.sex] ?? r.patient.sex}{r.patient.mobile ? ` · ${r.patient.mobile}` : ""}
           </span>
+          {!left && r.status === "DISCHARGED" && r.inIpd && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-micro sm:text-caption font-semibold text-slate-600">Discharged</span>}
         </div>
         {wardText(r) && <p className="text-caption text-[var(--color-ink-500)] mt-0.5">{wardText(r)}</p>}
       </div>
@@ -169,7 +166,8 @@ function ListCols() {
   );
 }
 
-function Table({ list, onOpen }: { list: IpdRow[]; onOpen: (r: IpdRow) => void }) {
+/** left = the Discharged card: the date of discharge is shown. */
+function Table({ list, onOpen, left }: { list: IpdRow[]; onOpen: (r: IpdRow) => void; left?: boolean }) {
   return (
     <table className="w-full table-fixed">
       <ListCols />
@@ -183,9 +181,9 @@ function Table({ list, onOpen }: { list: IpdRow[]; onOpen: (r: IpdRow) => void }
       <tbody>
         {list.map((r) => (
           <tr key={r.id} onClick={() => onOpen(r)} className="border-b border-[var(--color-border)] last:border-0 cursor-pointer transition-colors hover:bg-[var(--color-surface-sunken)]">
-            <td className="px-4 py-3"><PatientCell r={r} /></td>
+            <td className="px-4 py-3"><PatientCell r={r} left={left} /></td>
             <td className="px-4 py-3"><SurgeryText r={r} /></td>
-            <td className="px-4 py-3"><Dates r={r} /></td>
+            <td className="px-4 py-3"><Dates r={r} left={left} /></td>
             <td className="px-4 py-3"><Completion r={r} /></td>
           </tr>
         ))}
@@ -194,15 +192,15 @@ function Table({ list, onOpen }: { list: IpdRow[]; onOpen: (r: IpdRow) => void }
   );
 }
 
-function MobileCard({ r }: { r: IpdRow }) {
+function MobileCard({ r, left }: { r: IpdRow; left?: boolean }) {
   return (
     <Link href={profileHref(r)} className="block rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3 hover:border-[var(--color-primary-300)] transition-colors">
-      <PatientCell r={r} />
+      <PatientCell r={r} left={left} />
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-caption sm:text-xs">
         <span className="text-[var(--color-ink-400)]">{shownSurgery(r) ? "Surgery" : "Diagnosis"}</span>
         <SurgeryText r={r} />
         <span className="text-[var(--color-ink-400)]">Dates</span>
-        <Dates r={r} />
+        <Dates r={r} left={left} />
       </div>
       <Completion r={r} />
     </Link>
@@ -229,49 +227,11 @@ function StatCard({ label, count, icon, accent, iconBg, onClick, active }: {
 }
 
 /* ── Overall: month calendar by admission (DOA) and discharge (DOD) ───── */
-function Calendar({ rows, month, onMonth, selected, onSelect }: {
-  rows: IpdRow[]; month: Date; onMonth: (d: Date) => void; selected: Date | null; onSelect: (d: Date | null) => void;
-}) {
-  const days = eachDayOfInterval({ start: startOfWeek(startOfMonth(month), { weekStartsOn: 1 }), end: endOfWeek(endOfMonth(month), { weekStartsOn: 1 }) });
-  const dod = (r: IpdRow) => r.dischargedAt ?? r.expectedDischarge;
-  return (
-    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 mb-4">
-      <div className="flex items-center justify-between mb-3">
-        <button onClick={() => onMonth(addMonths(month, -1))} className="p-1.5 rounded-lg hover:bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]" aria-label="Previous month"><ChevronLeft size={16} /></button>
-        <p className="text-sm font-bold text-[var(--color-ink-800)]">{format(month, "MMMM yyyy")}</p>
-        <button onClick={() => onMonth(addMonths(month, 1))} className="p-1.5 rounded-lg hover:bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]" aria-label="Next month"><ChevronRight size={16} /></button>
-      </div>
-      <div className="grid grid-cols-7 gap-1 text-center">
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-          <span key={d} className="text-micro font-bold uppercase tracking-wider text-[var(--color-ink-400)] py-1">{d}</span>
-        ))}
-        {days.map((d) => {
-          const adm = rows.filter((r) => isSameDay(new Date(r.admittedOn), d)).length;
-          const dis = rows.filter((r) => { const x = dod(r); return !!x && isSameDay(new Date(x), d); }).length;
-          const on = !!selected && isSameDay(selected, d);
-          const today = isSameDay(d, new Date());
-          return (
-            <button
-              key={d.toISOString()}
-              onClick={() => onSelect(on ? null : d)}
-              className={`min-h-14 rounded-lg border p-1 flex flex-col items-center gap-0.5 transition-colors ${
-                on ? "border-[var(--color-primary-500)] bg-[var(--color-primary-50)]"
-                  : "border-transparent hover:bg-[var(--color-surface-sunken)]"
-              } ${isSameMonth(d, month) ? "" : "opacity-40"}`}
-            >
-              <span className={`text-xs font-semibold tabular-nums ${today ? "w-5 h-5 rounded-full bg-[var(--color-primary-600)] text-white flex items-center justify-center" : "text-[var(--color-ink-700)]"}`}>{format(d, "d")}</span>
-              {adm > 0 && <span className="text-micro font-bold rounded px-1 bg-sky-100 text-sky-700">{adm} in</span>}
-              {dis > 0 && <span className="text-micro font-bold rounded px-1 bg-slate-100 text-slate-600">{dis} out</span>}
-            </button>
-          );
-        })}
-      </div>
-      <p className="mt-2 text-micro text-[var(--color-ink-400)]">
-        <span className="font-bold text-sky-700">in</span> = date of admission · <span className="font-bold text-slate-600">out</span> = discharge (expected until discharged). Tap a day to list its patients.
-      </p>
-    </div>
-  );
-}
+const MARKS: Record<string, MarkStyle> = {
+  in: { label: "Admission", cell: "bg-sky-100 text-sky-700 hover:bg-sky-200", count: "text-sky-500", dot: "bg-sky-300" },
+  out: { label: "Discharge (expected until discharged)", cell: "bg-slate-200/70 text-slate-600 hover:bg-slate-200", count: "text-slate-500", dot: "bg-slate-400" },
+};
+const dod = (r: IpdRow) => r.dischargedAt ?? r.expectedDischarge;
 
 export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow[]; upcoming: UpcomingRow[]; canViewCounselling: boolean }) {
   const router = useRouter();
@@ -302,8 +262,10 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
     });
   }, [rows, search, typeFilter, statusFilter, dateFrom, dateTo]);
 
-  // Today = everyone currently in the hospital (not discharged)
-  const inHouse = useMemo(() => filtered.filter((r) => r.status !== "DISCHARGED"), [filtered]);
+  // Today = everyone in the ward (patients in OT are in the OT list until they are shifted back), and those discharged who have not gone to the Patient Library yet
+  const inHouse = useMemo(() => filtered.filter((r) => r.inIpd), [filtered]);
+  // Discharged = every discharged patient, the latest first
+  const dischargedList = useMemo(() => filtered.filter((r) => r.status === "DISCHARGED").sort((a, b) => (b.dischargedAt ?? "").localeCompare(a.dischargedAt ?? "")), [filtered]);
   const overallList = useMemo(() => {
     if (!calDay) return filtered.filter((r) => {
       const a = new Date(r.admittedOn); const d = r.dischargedAt ?? r.expectedDischarge;
@@ -324,17 +286,41 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
 
   // Tabs under every card: Pre-op / Post-op / Conservative / Overall.
   // Upcoming patients are all waiting for surgery, so they are Pre-op.
-  const cardList = card === "TODAY" ? inHouse : overallList;
+  const left = card === "DISCHARGED";
+  const cardList = card === "TODAY" ? inHouse : left ? dischargedList : overallList;
   const byTab = useMemo(() => Object.fromEntries(TABS.map((t) => [t, t === "Overall" ? cardList : cardList.filter((r) => tabOf(r) === t)])) as Record<Tab, IpdRow[]>, [cardList]);
   const upcomingByTab: Record<Tab, UpcomingRow[]> = { "Pre-op": upcomingList, "Post-op": [], "Conservative": [], "Overall": upcomingList };
   const tabCount = (t: Tab) => (card === "UPCOMING" ? upcomingByTab[t] : byTab[t]).length;
-  // Selected tab; until one is picked, the first tab that has patients (as in Counselling)
-  const tab: Tab = pickedTab ?? TABS.find((t) => tabCount(t) > 0) ?? "Pre-op";
+  // Selected tab; until one is picked, the first tab that has patients (as in Counselling). Discharged opens on everyone.
+  const tab: Tab = pickedTab ?? (left ? "Overall" : undefined) ?? TABS.find((t) => tabCount(t) > 0) ?? "Pre-op";
 
   const filtersActive = !!(search || typeFilter !== "ALL" || statusFilter !== "ALL" || dateFrom || dateTo);
   const dateInputCls = "px-3 py-2 text-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-400)] focus:border-transparent";
   const open = (r: IpdRow) => router.push(profileHref(r));
   const activeList = byTab[tab];
+
+  // Pre-op / Post-op / Conservative / Overall tabs under every card
+  const tabBar = (
+    <div role="tablist" aria-label="Patients" className="flex items-end gap-1 overflow-x-auto px-1 -mb-px relative z-[1] [scrollbar-width:none]">
+      {TABS.map((t) => {
+        const m = TAB_META[t];
+        const on = t === tab;
+        return (
+          <button key={t} type="button" role="tab" aria-selected={on} onClick={() => setTab(t)}
+            title={left ? `Discharged: ${t}` : m.hint} style={on ? undefined : { borderColor: "transparent" }}
+            className={`shrink-0 inline-flex items-center gap-2 h-10 pl-3 pr-3.5 rounded-t-xl border border-b-0 text-xs font-semibold whitespace-nowrap transition-colors ${
+              on
+                ? "bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-ink-900)] shadow-[0_-1px_4px_rgba(15,23,42,0.05)]"
+                : "bg-transparent text-[var(--color-ink-500)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink-700)]"
+            }`}>
+            <span className={`w-5 h-5 rounded-md flex items-center justify-center ${on ? m.icon : "text-[var(--color-ink-400)]"}`}>{m.glyph}</span>
+            {t}
+            <span className={`rounded-full px-1.5 py-px text-micro font-bold tabular-nums ${on ? m.count : "bg-white/70 text-[var(--color-ink-500)]"}`}>{tabCount(t)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="fade-in pb-24">
@@ -347,7 +333,7 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
           <div>
             <h1 className="text-lg sm:text-xl font-bold text-[var(--color-ink-900)]">IPD</h1>
             <p className="text-caption sm:text-xs text-[var(--color-ink-400)] mt-0.5">
-              {rows.filter((r) => r.status !== "DISCHARGED").length} in the hospital · {format(new Date(), "d MMMM yyyy, EEEE")}
+              {rows.filter((r) => r.inIpd).length} in IPD · {format(new Date(), "d MMMM yyyy, EEEE")}
             </p>
           </div>
         </div>
@@ -365,9 +351,9 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
       </div>
 
       {/* Top cards */}
-      <div className="grid grid-cols-3 gap-3 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         <StatCard
-          label="Today · in the hospital" count={inHouse.length}
+          label="Today · in IPD" count={inHouse.length}
           icon={<Clock size={17} className="text-sky-600" />} accent="text-sky-700" iconBg="bg-sky-50"
           onClick={() => setCard("TODAY")} active={card === "TODAY"}
         />
@@ -375,6 +361,11 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
           label="Upcoming · counselling partial" count={upcomingList.length}
           icon={<CalendarDays size={17} className="text-amber-600" />} accent="text-amber-700" iconBg="bg-amber-50"
           onClick={() => setCard("UPCOMING")} active={card === "UPCOMING"}
+        />
+        <StatCard
+          label="Discharged" count={dischargedList.length}
+          icon={<LogOut size={17} className="text-emerald-600" />} accent="text-emerald-700" iconBg="bg-emerald-50"
+          onClick={() => { if (!left) setTab(null); setCard("DISCHARGED"); }} active={left}
         />
         <StatCard
           label="Overall · calendar" count={filtered.length}
@@ -419,37 +410,29 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
         </div>
       )}
 
-      {card === "OVERALL" && <Calendar rows={filtered} month={month} onMonth={(d) => { setMonth(d); setCalDay(null); }} selected={calDay} onSelect={setCalDay} />}
-
+      {card === "OVERALL" ? (
+        <PatientCalendar
+          month={month} onMonth={(d) => { setMonth(d); setCalDay(null); }} selected={calDay} onSelect={setCalDay}
+          marks={filtered.flatMap((r) => { const out = dod(r); return [{ date: r.admittedOn, kind: "in" }, ...(out ? [{ date: out, kind: "out" }] : [])]; })}
+          styles={MARKS} title="Admitted or discharging"
+          tabs={<div className="mb-2 border-b border-[var(--color-border)]">{tabBar}</div>}
+          empty={filtersActive ? "No results match your filters" : tab !== "Overall" ? `No ${tab.toLowerCase()} patients on these dates` : "No patients on these dates"}
+          patients={activeList.map((r) => ({
+            id: r.id,
+            row: <CalendarPatientRow patient={r.patient} middle={<SurgeryText r={r} />} date={<Dates r={r} />} onOpen={() => open(r)}
+              right={r.status === "DISCHARGED" ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-micro sm:text-caption font-semibold text-slate-600">Discharged</span>
+                : r.status === "IN_OT" ? <span className="rounded-full bg-violet-50 px-2 py-0.5 text-micro sm:text-caption font-semibold text-violet-700">In OT</span> : undefined} />,
+          }))}
+        />
+      ) : (<>
       <p className="text-caption sm:text-xs text-[var(--color-ink-400)] mb-3 mt-2">
         {card === "UPCOMING"
           ? "Counselling partially completed, not yet admitted"
-          : card === "TODAY"
-          ? `${inHouse.length} in the hospital`
-          : calDay ? `Admitted or discharging on ${format(calDay, "d MMM yyyy, EEE")}` : `Admitted or discharging in ${format(month, "MMMM yyyy")}`}
+          : left ? `${dischargedList.length} discharged, latest first` : `${inHouse.length} in IPD`}
         {" · "}showing {tabCount(tab)}
       </p>
 
-      {/* Pre-op / Post-op / Conservative / Overall tabs under every card */}
-      <div role="tablist" aria-label="Patients" className="flex items-end gap-1 overflow-x-auto px-1 -mb-px relative z-[1] [scrollbar-width:none]">
-        {TABS.map((t) => {
-          const m = TAB_META[t];
-          const on = t === tab;
-          return (
-            <button key={t} type="button" role="tab" aria-selected={on} onClick={() => setTab(t)}
-              title={m.hint} style={on ? undefined : { borderColor: "transparent" }}
-              className={`shrink-0 inline-flex items-center gap-2 h-10 pl-3 pr-3.5 rounded-t-xl border border-b-0 text-xs font-semibold whitespace-nowrap transition-colors ${
-                on
-                  ? "bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-ink-900)] shadow-[0_-1px_4px_rgba(15,23,42,0.05)]"
-                  : "bg-transparent text-[var(--color-ink-500)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink-700)]"
-              }`}>
-              <span className={`w-5 h-5 rounded-md flex items-center justify-center ${on ? m.icon : "text-[var(--color-ink-400)]"}`}>{m.glyph}</span>
-              {t}
-              <span className={`rounded-full px-1.5 py-px text-micro font-bold tabular-nums ${on ? m.count : "bg-white/70 text-[var(--color-ink-500)]"}`}>{tabCount(t)}</span>
-            </button>
-          );
-        })}
-      </div>
+      {tabBar}
 
       {card === "UPCOMING" ? (
         <div className="[&>div]:rounded-tl-none">
@@ -460,23 +443,24 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
         <div className={`rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] flex flex-col items-center gap-3 py-16 text-center`}>
           <BedDouble size={36} className="text-[var(--color-ink-200)]" />
           <p className="text-label sm:text-sm font-semibold text-[var(--color-ink-500)]">
-            {rows.length === 0 ? "No admitted patients" : filtersActive ? "No results match your filters" : tab !== "Overall" ? `No ${tab.toLowerCase()} patients` + (card === "TODAY" ? " in the hospital" : " on these dates") : card === "TODAY" ? "No patients in the hospital" : "No patients on these dates"}
+            {rows.length === 0 ? "No admitted patients" : filtersActive ? "No results match your filters" : left ? (tab !== "Overall" ? `No discharged ${tab.toLowerCase()} patients` : "No discharged patients") : tab !== "Overall" ? `No ${tab.toLowerCase()} patients` + " in the hospital" : "No patients in the hospital"}
           </p>
           <p className="text-caption sm:text-xs text-[var(--color-ink-400)]">
-            {rows.length === 0 ? "Save the Admit tab in the EMR Patient Disposition card, then Finalize & Sign the visit." : card === "TODAY" ? TAB_META[tab].hint : "Pick another day, month or tab."}
+            {rows.length === 0 ? "Save the Admit tab in the EMR Patient Disposition card, then Finalize & Sign the visit." : left ? "Patients appear here once they are discharged." : TAB_META[tab].hint}
           </p>
         </div>
       ) : (
         <>
           <div className={`hidden lg:block rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden`}>
-            <p className="px-4 pt-2.5 text-micro font-medium text-[var(--color-ink-400)]">{TAB_META[tab].hint}</p>
-            <Table list={activeList} onOpen={open} />
+            <p className="px-4 pt-2.5 text-micro font-medium text-[var(--color-ink-400)]">{left ? "Discharged from the hospital" : TAB_META[tab].hint}</p>
+            <Table list={activeList} onOpen={open} left={left} />
           </div>
           <div className={`lg:hidden rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] p-2 space-y-2`}>
-            {activeList.map((r) => <MobileCard key={r.id} r={r} />)}
+            {activeList.map((r) => <MobileCard key={r.id} r={r} left={left} />)}
           </div>
         </>
       )}
+      </>)}
       </>)}
     </div>
   );

@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { writeAudit } from "@/lib/audit";
 import { checkWithinSession, getDoctorSessions, sessionAt, dateOnlyWindow, SESSION_CLOSED_TYPE } from "@/lib/doctorSessions";
 import { requireUser, userCan } from "@/lib/rbac";
 import { getBookingScope } from "@/lib/booking-scope";
@@ -56,7 +57,7 @@ export async function getBookedSlots(doctorId: string, dateStr: string, requeste
 
 /**
  * The doctor's sessions on a date (one hospital, or all of them when hospitalId is empty) —
- * the same schedule the server checks when booking: Hospital Manager calendar, extensions,
+ * the same schedule the server checks when booking: Manager calendar, extensions,
  * moved starts, overrides, leave, falling back to the weekly template. Sessions the doctor
  * closed with "Mark as incomplete" are flagged so the form offers no slots in them.
  */
@@ -207,6 +208,7 @@ export async function bookAppointment(formData: FormData) {
       },
     });
     patientId = patient.id;
+    await writeAudit(user.id, "Patient", patient.id, "CREATE", {}, { moduleName: "Patient", actionType: "CREATE", hospitalId: hospitalId || undefined });
 
     if (consentGiven) {
       await prisma.patientConsent.create({
@@ -236,7 +238,7 @@ export async function bookAppointment(formData: FormData) {
   const avail = availSlots.find((s) => apptMins >= toMins(s.startTime) && apptMins < toMins(s.endTime)) ?? null;
 
   // Appointments and walk-ins may only be created inside the doctor's schedule at this
-  // hospital (Hospital Manager: calendar, overrides, monthly plan, weekly template).
+  // hospital (Manager: calendar, overrides, monthly plan, weekly template).
   const outsideSession = await checkWithinSession(doctorId, hospitalId, dateTime);
   if (outsideSession) return { error: outsideSession };
 
@@ -277,7 +279,7 @@ export async function bookAppointment(formData: FormData) {
   // Walk-ins go straight to queue; all other bookings start as REQUESTED (appear in Visit Time first)
   const status = isWalkIn ? "CONFIRMED" : "REQUESTED";
 
-  await prisma.appointment.create({
+  const booked = await prisma.appointment.create({
     data: {
       patientId,
       doctorId,
@@ -290,6 +292,7 @@ export async function bookAppointment(formData: FormData) {
     },
   });
 
+  await writeAudit(user.id, "Appointment", booked.id, "CREATE", { dateTime, isWalkIn }, { moduleName: "Appointment", actionType: "CREATE", hospitalId });
   revalidatePath("/appointments");
   revalidatePath("/patients");
 

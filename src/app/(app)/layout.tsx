@@ -2,6 +2,7 @@ import { requireUser } from "@/lib/rbac";
 import { checkLicenseForUser } from "@/lib/license-guard";
 import { Sidebar } from "@/components/ui/Sidebar";
 import { TopBar } from "@/components/ui/TopBar";
+import { PatientViewers } from "@/components/ui/PatientViewers";
 import { SidebarProvider } from "@/components/ui/SidebarContext";
 import { IdleTimeout } from "@/components/ui/IdleTimeout";
 import { SessionEndPrompt } from "@/components/ui/SessionEndPrompt";
@@ -61,6 +62,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {/* Main content — always flex-1, never pushed by the sidebar on mobile */}
         <div className="flex-1 min-w-0 flex flex-col min-h-screen">
           <TopBar name={user.name} role={user.role} />
+          {/* Who else has this page open */}
+          <PatientViewers />
           {/* overflow-y-auto (not overflow-auto) so a child that overflows
               horizontally is clipped here instead of scrolling the whole page
               sideways — which shifts the nav and clips labels on the left.

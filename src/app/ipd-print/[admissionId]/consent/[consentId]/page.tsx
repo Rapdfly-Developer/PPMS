@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { fileHref } from "@/lib/file-href";
-import { requirePermission } from "@/lib/rbac";
+import { requireUser, userCan } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { visitRecordScope } from "@/lib/patient-access";
 import { IpdPrintHeader } from "../../../IpdPrintHeader";
@@ -20,7 +20,8 @@ export default async function ConsentPrintPage({ params, searchParams }: {
 }) {
   const { admissionId, consentId } = await params;
   const { print } = await searchParams;
-  const user = await requirePermission("ipd.view");
+  const user = await requireUser();
+  if (!userCan(user, "ipd.print") && !userCan(user, "ot.print")) notFound();
   const scope = await visitRecordScope(user);
   if (!scope) notFound();
 

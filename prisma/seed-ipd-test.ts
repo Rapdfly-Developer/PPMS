@@ -120,7 +120,7 @@ async function main() {
         status,
         shiftedToOtAt: status === "IN_OT" ? day(0, 9) : status === "POST_OP" ? day(-1, 9) : discharged && p.surgery ? day(-5, 9) : null,
         returnedFromOtAt: status === "POST_OP" ? day(-1, 11) : discharged && p.surgery ? day(-5, 11) : null,
-        dischargedAt: discharged ? day(-3, 12) : null, dischargedBy: discharged ? (doctor.name ?? "Doctor") : null,
+        dischargedAt: discharged ? day(-3, 12) : null, dischargedBy: discharged ? (doctor.name ?? "Doctor") : null, libraryAt: discharged ? day(-3, 12) : null,
         dischargeNotes: discharged ? "Recovered well. Advised to continue medicines and review in one week." : null,
       },
     });

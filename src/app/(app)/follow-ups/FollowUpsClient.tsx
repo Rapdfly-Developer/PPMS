@@ -267,7 +267,7 @@ function CompleteModal({ v, onDone, onClose }: { v: FuVisit; onDone: () => void;
 
         <div className="overflow-y-auto flex-1 px-5 py-4 space-y-4">
           {/* Visit summary */}
-          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)] p-3.5">
+          <div className="summary-text rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)] p-3.5">
             <div className="flex items-center justify-between mb-2.5">
               <p className="text-micro sm:text-caption font-bold uppercase tracking-widest text-[var(--color-ink-400)]">Previous Visit Summary</p>
               <Link

@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { Building2 } from "lucide-react";
-import { requirePermission, scopeDoctorId } from "@/lib/rbac";
+import { requirePermission, scopeDoctorId, userCan } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { closeEndedSessions } from "@/lib/sessionClose";
+import { loadIpdRows, loadOtRows } from "@/lib/inpatient-lists";
 import { DoctorDashboard } from "@/app/(app)/dashboard/DoctorDashboard";
 import { HospitalDashboard } from "@/app/(app)/dashboard/HospitalDashboard";
 
@@ -24,11 +25,16 @@ export default async function OpdPage({
 
   await closeEndedSessions();
 
-  if (user.role !== "DOCTOR") {
-    if (!user.hospitalId) return <NoHospitalAssigned />;
-    return <HospitalDashboard user={user} hospitalId={user.hospitalId} returnTo="/opd" />;
+  if (user.role !== "DOCTOR" && !user.hospitalId) return <NoHospitalAssigned />;
+
+  // Today's IPD and OT lists for their tabs, only for those who can open the modules
+  const ipdRows = userCan(user, "ipd.view") ? await loadIpdRows(user, true) : undefined;
+  const otRows = userCan(user, "ot.view") ? await loadOtRows(user, true) : undefined;
+
+  if (user.role !== "DOCTOR" && user.hospitalId) {
+    return <HospitalDashboard user={user} hospitalId={user.hospitalId} returnTo="/opd" ipdRows={ipdRows} otRows={otRows} />;
   }
-  return <DoctorDashboard user={user} doctorId={scopeDoctorId(user)} tab={tab} returnTo="/opd" />;
+  return <DoctorDashboard user={user} doctorId={scopeDoctorId(user)} tab={tab} returnTo="/opd" ipdRows={ipdRows} otRows={otRows} />;
 }
 
 function NoHospitalAssigned() {

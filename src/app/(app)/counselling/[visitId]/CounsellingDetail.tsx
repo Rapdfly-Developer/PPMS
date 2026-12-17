@@ -3,6 +3,8 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { RelatedPatients } from "@/components/ui/RelatedPatients";
+import type { RelatedPatient } from "@/lib/relations";
 import { differenceInCalendarDays, differenceInMonths, format } from "date-fns";
 import { motion } from "framer-motion";
 import {
@@ -48,7 +50,10 @@ import { IolFields, IolPowerInput } from "@/components/ui/IolFields";
 import { useImplantAutoFill } from "@/components/ui/ImplantAutoFill";
 import { CounsellingOverview, CounsellingPrintModal } from "./CounsellingPrintOverview";
 import { KeywordTextarea } from "@/components/emr/KeywordField";
-import { SurgeryInline } from "@/components/ui/SurgeryInline";
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
+import { EyePrompt } from "@/components/ui/EyePrompt";
+import { setCounsellingEye } from "../../surgery-eye-actions";
+import { useUnsaved } from "../../ipd/[admissionId]/LeaveGuard";
 
 export interface CounsellingOrder {
   id: string;
@@ -75,7 +80,7 @@ export interface CounsellingDetailData {
   /** From the EMR; edits here are saved back into this visit's EMR allergies. */
   drugAllergy: { text: string; nkda: boolean };
   doctorName: string;
-  patient: { id: string; name: string; udid: string; uhid: string | null; age: number; sex: string; mobile: string; photoUrl: string | null };
+  patient: { id: string; name: string; udid: string; uhid: string | null; age: number; sex: string; mobile: string; photoUrl: string | null; related?: RelatedPatient[] };
   chiefComplaint: string | null;
   diagnoses: { description: string; laterality: string | null }[];
   orders: CounsellingOrder[];
@@ -762,7 +767,7 @@ type SheetId = "sheet" | "investigations" | "consents" | "education" | "diet";
 const consentTabLabel = (c: ConsentItem) => (["General", "GVP", "Anaesthesia", "Negative"].includes(c.id) ? c.id : c.title);
 
 export function CounsellingDetail({
-  data, canEdit, canFit, canAddInvestigations, canUpload, canViewProfile, embed = false,
+  data, canEdit, canFit, canAddInvestigations, canUpload, canViewProfile, canPrint = false, embed = false,
 }: {
   data: CounsellingDetailData;
   /** Only the Counselling Sheet with its own Save (the IPD file's Counselling Sheet tab). */
@@ -773,6 +778,7 @@ export function CounsellingDetail({
   canAddInvestigations: boolean;
   canUpload: boolean;
   canViewProfile: boolean;
+  canPrint?: boolean;
 }) {
   const router = useRouter();
   const { collapsed } = useSidebar();
@@ -813,7 +819,7 @@ export function CounsellingDetail({
   const [preOpTime, setPreOpTime] = useState(rec.preOpTime || (data.preOp ? format(new Date(data.preOp.dateTime), "HH:mm") : ""));
 
   const [sheet, setSheet] = useState<SheetId>("sheet");
-  const [modal, setModal] = useState<null | "fit" | "zeroInv" | "revertFit" | "addInv" | "postpone" | "noShow">(null);
+  const [modal, setModal] = useState<null | "eye" | "fit" | "zeroInv" | "revertFit" | "addInv" | "postpone" | "noShow">(null);
   const [showActivity, setShowActivity] = useState(false);
   const [overviewMode, setOverviewMode] = useState(false);
   const [showPrint, setShowPrint] = useState(false);
@@ -962,12 +968,13 @@ export function CounsellingDetail({
   const fitBlocked = rec.surgeryDeferred ? "Surgery date is not confirmed"
     : invPending.length > 0 ? "Upload every report first"
     : !dateOfSurgery ? "Set the tentative date first" : "";
+  const proceedModal = currentOrders.length === 0 ? "zeroInv" : "fit";
   const fitPillButton = (
     <button
       type="button"
       disabled={pending || !!fitBlocked}
       title={fitBlocked || "Reports seen and approved by the doctor"}
-      onClick={() => { setError(""); setModal(currentOrders.length === 0 ? "zeroInv" : "fit"); }}
+      onClick={() => { setError(""); setModal(data.laterality ? proceedModal : "eye"); }}
       className="inline-flex items-center gap-1.5 h-7 pl-2 pr-3 rounded-full border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800 shadow-[0_1px_2px_rgba(180,83,9,0.12)] hover:bg-amber-100 hover:border-amber-400 active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100 transition-[background-color,border-color,transform]"
     >
       <span className="grid place-items-center w-4 h-4 rounded-full bg-amber-500 text-white"><Check size={10} strokeWidth={3} /></span>
@@ -990,6 +997,16 @@ export function CounsellingDetail({
       return err ? { error: err } : {};
     }, flashSaved);
   };
+
+  // Inside the IPD patient file, leaving the file asks about unsaved edits here too
+  useUnsaved({
+    label: "Counselling Sheet",
+    dirty: () => embed && (sheetDirty || advanceDirty),
+    save: async () => {
+      if (noShow && dateOfSurgery && dateOfSurgery !== savedDay && reportsTaken) return "Keep editing and press Save on the sheet. The new date needs your choice on the reports.";
+      return saveAll();
+    },
+  });
 
   const rescheduleSave = (retake: boolean) => run(async () => {
     const r = await rescheduleNoShow(data.visitId, dateOfSurgery, retake);
@@ -1062,9 +1079,9 @@ export function CounsellingDetail({
           <p className="text-micro font-bold uppercase tracking-[0.16em] text-[var(--color-primary-600)]">Consent</p>
           <p className="truncate text-sm font-semibold tracking-tight text-[var(--color-ink-900)]">{c.title}</p>
         </div>
-        <button type="button" className={btnOutline} disabled={pending} onClick={() => printSaved(`/counselling-print/${data.visitId}/consent/${encodeURIComponent(c.id)}`)}>
+        {canPrint && <button type="button" className={btnOutline} disabled={pending} onClick={() => printSaved(`/counselling-print/${data.visitId}/consent/${encodeURIComponent(c.id)}`)}>
           <Printer size={14} /> Print
-        </button>
+        </button>}
       </div>
       <div className="px-5 py-4 space-y-3">
         {c.signedFile ? (
@@ -1097,9 +1114,7 @@ export function CounsellingDetail({
       <SectionCard step={1} defaultOpen={!!(data.surgeryNotes || nkda || allergies.trim() || implant.trim() || dateOfSurgery)} icon={<Scissors size={15} />} title={
         // Header shows the surgery itself: eye, name and anaesthesia
         <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full" title={surgeryFull}>
-          {data.laterality && <span className="rounded-full bg-[var(--color-primary-600)] px-2 py-0.5 text-micro font-bold text-white">{data.laterality}</span>}
-          <span className="truncate">{data.surgery ? `${data.surgery} Details` : "Surgery Details"}</span>
-          {data.anaesthesia && <span className="font-medium text-[var(--color-ink-500)] truncate">· {data.anaesthesia}</span>}
+          {data.surgery ? <><SurgeryChip eye={data.laterality} surgery={data.surgery} anaesthesia={data.anaesthesia} /><span className="shrink-0">Details</span></> : <span className="truncate">Surgery Details</span>}
         </span>
       }>
         {/* Surgery notes from the doctor's advice, first on the sheet */}
@@ -1543,7 +1558,7 @@ export function CounsellingDetail({
         log={[]}
         f={formFile}
         planOnly
-        onPrint={() => printSaved(`/counselling-print/${data.visitId}/education?part=${part}`)}
+        onPrint={canPrint ? () => printSaved(`/counselling-print/${data.visitId}/education?part=${part}`) : undefined}
       />
     </div>
   );
@@ -1680,6 +1695,7 @@ export function CounsellingDetail({
                     </span>
                   ) : null}
                 </div>
+                <RelatedPatients people={data.patient.related} canOpen={canViewProfile} className="mt-1.5" />
                 {(data.chiefComplaint || data.diagnoses.length > 0) && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {data.chiefComplaint && <ComplaintChips value={data.chiefComplaint} tone="dark" />}
@@ -1697,17 +1713,8 @@ export function CounsellingDetail({
             <div className="lg:w-[52%] lg:mr-20 shrink-0 rounded-2xl bg-white/[0.08] ring-1 ring-white/15 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]">
               <div className="min-w-0 px-4 py-3">
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/50">Surgery</p>
-                <p className="mt-1 text-base sm:text-lg font-bold text-white leading-snug" title={surgeryFull}>
-                  {data.laterality && (
-                    <span className="mr-2 inline-flex items-center rounded-md bg-white px-1.5 py-px align-[3px] text-xs font-extrabold text-[#0A6C6C]">{data.laterality}</span>
-                  )}
-                  {data.surgery}
-                  {/* Anaesthesia on the same line, same size, lighter italic to set it apart */}
-                  {data.anaesthesia && (
-                    <span className="font-medium italic text-white/70">
-                      <span className="mx-2 not-italic text-white/40">·</span>{data.anaesthesia}
-                    </span>
-                  )}
+                <p className="mt-1.5" title={surgeryFull}>
+                  <SurgeryChip tone="dark" size="lg" eye={data.laterality} surgery={data.surgery} anaesthesia={data.anaesthesia} />
                 </p>
               </div>
               {/* Soft separator: a line that fades out at both ends */}
@@ -1805,10 +1812,10 @@ export function CounsellingDetail({
             </span>
           )}
         </div>
-        <button type="button" onClick={() => setShowPrint(true)} disabled={pending}
+        {canPrint && <button type="button" onClick={() => setShowPrint(true)} disabled={pending}
           className="h-10 inline-flex items-center gap-1.5 px-4 rounded-xl text-sm font-medium bg-white border border-[var(--color-border)] hover:border-[var(--color-primary-500)] text-[var(--color-ink-700)] disabled:opacity-50 transition-colors whitespace-nowrap">
           <Printer size={14} /> Print
-        </button>
+        </button>}
         {canEdit && (
           <button type="button" onClick={save} disabled={pending || !dirty}
             className="h-10 inline-flex items-center gap-2 px-5 rounded-xl text-sm font-semibold disabled:opacity-50 transition-colors bg-[var(--color-primary-700)] text-white hover:bg-[var(--color-primary-800)]">
@@ -1850,13 +1857,15 @@ export function CounsellingDetail({
           </div>
         </Modal>
       )}
+      {modal === "eye" && <EyePrompt surgery={data.surgery} save={(eye) => setCounsellingEye(data.visitId, eye)} onSaved={() => { setModal(proceedModal); router.refresh(); }} onCancel={() => setModal(null)} />}
+
       {modal === "fit" && (
         <Modal title="Confirm Proceed for Eligibility" onClose={() => setModal(null)} wide>
           <div className="grid grid-cols-1 gap-3">
             {/* Surgery */}
             <ConfirmCard icon={<Scissors size={13} />} title="Surgery">
               <ConfirmLine inline label="Surgery">
-                <SurgeryInline eye={data.laterality} surgery={data.surgery} anaesthesia={data.anaesthesia} />
+                <SurgeryChip eye={data.laterality} surgery={data.surgery} anaesthesia={data.anaesthesia} />
               </ConfirmLine>
               {data.anaesthesia && <ConfirmLine inline label="Anaesthesia">{data.anaesthesia}</ConfirmLine>}
               <ConfirmLine inline label="Implant">{implant || "-"}</ConfirmLine>

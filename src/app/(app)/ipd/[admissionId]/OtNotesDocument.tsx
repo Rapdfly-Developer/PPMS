@@ -5,7 +5,7 @@
 import { SurgeryInline } from "@/components/ui/SurgeryInline";
 import { toDateDay } from "@/lib/ist";
 import { wardTypeText } from "@/lib/ipd";
-import type { OtNotesCopy } from "@/lib/ot";
+import { abortStepText, abortedStep, type OtNotesCopy } from "@/lib/ot";
 import { IpdPrintHeader } from "@/app/ipd-print/IpdPrintHeader";
 
 export interface OtNotesHeader {
@@ -42,6 +42,8 @@ export function OtNotesDocument({ h, n }: { h: OtNotesHeader; n: OtNotesCopy }) 
   const opDay = t.begun ?? t.shiftedToOt;
   const procedure = [n.eye, n.procedure].filter(Boolean).join(" ");
   const duration = mins(t.begun, t.ended ?? t.aborted);
+
+  const stopped = abortedStep(n);
 
   const result =
     n.result === "ABORTED" ? { text: "Operation aborted", color: ALERT }
@@ -96,7 +98,7 @@ export function OtNotesDocument({ h, n }: { h: OtNotesHeader; n: OtNotesCopy }) 
             </div>
             {n.result === "ABORTED" && n.abort && (
               <p className="mt-1 text-[11.5px]" style={{ color: ALERT }}>
-                Aborted at <b>{dateTime(n.abort.at)}</b> at step <b>{n.abort.step || "-"}</b>. Reason: {n.abort.reason || "-"}.
+                Aborted at <b>{dateTime(n.abort.at)}</b> at step <b>{abortStepText(n.abort, abortedStep(n))}</b>. Reason: {n.abort.reason || "-"}.
               </p>
             )}
             {n.result === "EVENTFUL" && n.event && (
@@ -140,8 +142,12 @@ export function OtNotesDocument({ h, n }: { h: OtNotesHeader; n: OtNotesCopy }) 
           {(n.steps ?? []).some((s) => s.trim()) && (
             <Row title="Procedure (step by step)">
               <ol className="space-y-0.5">
-                {n.steps.filter((s) => s.trim()).map((s, i) => (
-                  <li key={i} className="flex gap-2"><span className="w-5 shrink-0 text-right font-semibold tabular-nums">{i + 1}.</span><span>{s}</span></li>
+                {/* Aborted: the step it stopped at is marked, and the ones after it were not done */}
+                {n.steps.map((s, i) => s.trim() && (
+                  <li key={i} className={`flex gap-2 ${stopped === i ? `border-l-[3px] font-bold ${exact}` : ""}`} style={stopped === i ? { borderColor: ALERT, color: ALERT, background: "#FEF2F2" } : stopped >= 0 && i > stopped ? { color: "#6B7280" } : undefined}>
+                    <span className="w-5 shrink-0 text-right font-semibold tabular-nums">{i + 1}.</span>
+                    <span>{s}{stopped === i ? " (ABORTED HERE)" : stopped >= 0 && i > stopped ? " (not done)" : ""}</span>
+                  </li>
                 ))}
               </ol>
             </Row>
@@ -160,6 +166,7 @@ export function OtNotesDocument({ h, n }: { h: OtNotesHeader; n: OtNotesCopy }) 
                 <p className="font-bold">{dr(n.surgeon || h.doctor)}</p>
                 <p>{[h.qualifications, h.regNo && `Reg. ${h.regNo}`].filter(Boolean).join(" · ") || "Operating surgeon"}</p>
                 {h.saved && <p className="mt-0.5 text-[10px]">Notes saved by {h.saved.by} · {dateTime(h.saved.at)}</p>}
+                {n.frozen && <p className="mt-0.5 text-[10px]">Frozen by {n.frozen.by} · {dateTime(n.frozen.at)}</p>}
               </div>
             </div>
             <div>

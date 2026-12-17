@@ -1,5 +1,6 @@
 // OT schedule (Phase 2) - shared rules, keywords and the OT notes copy.
 // No server-only imports, so the OT screens and the server actions read the same rules.
+import { FREEZABLE_KEYS, isCustomKey } from "@/lib/ipd";
 import type { OtNotesData } from "@/lib/ipd-forms";
 
 /** Minutes allowed between Begin operation and Anaesthesia administered before a reason is asked. */
@@ -7,7 +8,7 @@ export const ANAESTHESIA_DELAY_MIN = 5;
 /** Minutes allowed between End operation and Shift to ward before a reason is asked. */
 export const SHIFT_DELAY_MIN = 2;
 
-export type VerifyMap = Record<string, { by: string; at: string }>;
+export type VerifyMap = Record<string, { by: string; at: string; /** Unfrozen in OT: a form that starts frozen there. */ open?: boolean }>;
 
 export interface OtCaseLike {
   verified: string | VerifyMap;
@@ -20,11 +21,24 @@ export interface OtCaseLike {
   shiftedToWardAt: Date | string | null;
 }
 
+/** The stops of the timeline under the OT patient banner, and the last one reached: the progress bar of the OT list. */
+export const OT_STOPS = 6;
+export function otLastStop(shiftedToOtAt: Date | null, c: Pick<OtCaseLike, "confirmedAt" | "begunAt" | "anaesthesiaAt" | "endedAt" | "abortedAt" | "shiftedToWardAt"> | null, dischargedFromOt = false): { n: number; label: string; at: string | null } {
+  const stops: [string, Date | string | null | undefined][] = [
+    ["Shifted to OT", shiftedToOtAt], ["Verified", c?.confirmedAt], ["Draped", c?.begunAt], ["Anaesthesia", c?.anaesthesiaAt],
+    c?.abortedAt ? ["Aborted", c.abortedAt] : ["Ended", c?.endedAt],
+    [dischargedFromOt ? "Discharged" : "Shifted to ward", c?.shiftedToWardAt],
+  ];
+  const i = stops.reduce((n, s, k) => (s[1] ? k : n), 0);
+  const at = stops[i][1];
+  return { n: at ? i + 1 : 0, label: stops[i][0], at: at ? new Date(at).toISOString() : null };
+}
+
 /**
  * Where the OT file stands:
  * VERIFY (forms being verified) → CONFIRM (all verified, final confirmation) → READY (Begin operation)
  * → OPERATING (Anaesthesia administered) → ANAESTHESIA (End operation) → ENDED (decisions, Shift to ward)
- * → DONE (back in the ward / discharged). ABORTED: aborted and sent back to IPD.
+ * → DONE (back in the ward / discharged). ABORTED: aborted, still in OT until it is shifted to the ward.
  */
 export type OtStage = "VERIFY" | "CONFIRM" | "READY" | "OPERATING" | "ANAESTHESIA" | "ENDED" | "DONE" | "ABORTED";
 
@@ -32,6 +46,37 @@ export function parseVerified(v: string | VerifyMap | null | undefined): VerifyM
   if (!v) return {};
   if (typeof v !== "string") return v;
   try { const x = JSON.parse(v); return x && typeof x === "object" ? x : {}; } catch { return {}; }
+}
+
+/** Forms without a freeze of their own in the ward: frozen in OT from the start, until unfrozen there (an "open" entry). */
+const frozenFromStart = (key: string) => key === "investigations" || key === "consents" || key === "nurse" || isCustomKey(key);
+
+/**
+ * The forms frozen in OT. The ones with a freeze in the ward keep that one (FREEZABLE_KEYS); the Draft OT Notes are
+ * frozen once verified; the rest are frozen unless they were unfrozen in OT.
+ */
+export function otVerified(v: string | VerifyMap | null | undefined, forms: { key: string; frozen: boolean; frozenBy?: string | null; frozenAt?: Date | string | null }[]): VerifyMap {
+  const saved = parseVerified(v);
+  const done: VerifyMap = {};
+  if (saved.otNotes) done.otNotes = saved.otNotes;
+  for (const k of FREEZABLE_KEYS) {
+    const f = forms.find((x) => x.key === k);
+    if (f?.frozen) done[k] = { by: f.frozenBy ?? "", at: f.frozenAt ? new Date(f.frozenAt).toISOString() : "" };
+  }
+  for (const k of ["investigations", "consents", "nurse", ...forms.map((f) => f.key).filter(isCustomKey)]) {
+    if (!saved[k]?.open) done[k] = saved[k] ?? { by: "", at: "" };
+  }
+  return done;
+}
+
+/** The saved map after a form is frozen (verified) or unfrozen in OT. */
+export function withOtFreeze(v: string | null, key: string, frozen: boolean, by: string): VerifyMap {
+  const next = { ...parseVerified(v) };
+  const stamp = { by, at: new Date().toISOString() };
+  if (frozen) next[key] = stamp;
+  else if (frozenFromStart(key)) next[key] = { ...stamp, open: true };
+  else delete next[key];
+  return next;
 }
 
 export function otStage(c: OtCaseLike | null, required: string[]): OtStage {
@@ -68,6 +113,13 @@ export const OT_STAGE_PILL: Record<OtStage, string> = {
   ABORTED: "bg-red-50 text-red-700 border border-red-200",
 };
 
+/** The stops of the OT timeline, in order (aborted takes the place of ended). */
+export type OtStop = "ot" | "verified" | "draped" | "anaesthesia" | "ended" | "aborted" | "ward";
+
+/** When the operation was really done (not the planned date); null until it is completed. */
+export const operatedAt = (c: { begunAt: Date | null; endedAt: Date | null } | null | undefined): Date | null =>
+  c?.endedAt ? c.begunAt ?? c.endedAt : null;
+
 /** Minutes between two instants (b - a). */
 export const minutesBetween = (a: Date | string, b: Date | string) => (new Date(b).getTime() - new Date(a).getTime()) / 60000;
 
@@ -78,11 +130,23 @@ export function istDayEnd(d: Date | string): Date {
   return new Date(dayStartUtc + 86400000 - 5.5 * 3600 * 1000);
 }
 
-/** OT notes can be edited until the end of the day (IST) the operation ended or was aborted. */
-export function otNotesOpen(c: Pick<OtCaseLike, "endedAt" | "abortedAt">, now: Date = new Date()): boolean {
+/** The second midnight (IST) after the operation ended or was aborted: the OT notes lock then. */
+export function otNotesLockAt(c: Pick<OtCaseLike, "endedAt" | "abortedAt">): Date | null {
   const at = c.endedAt ?? c.abortedAt;
-  return !!at && now < istDayEnd(at);
+  return at ? new Date(istDayEnd(at).getTime() + 86400000) : null;
 }
+
+/** OT notes can be edited until the patient is discharged or two midnights have passed, whichever is first (and not while frozen). */
+export function otNotesOpen(c: Pick<OtCaseLike, "endedAt" | "abortedAt">, discharged: boolean, now: Date = new Date()): boolean {
+  const lock = otNotesLockAt(c);
+  return !!lock && !discharged && now < lock;
+}
+
+/** Hours after the operation when the doctor is asked to freeze notes that are still not frozen. */
+export const OT_NOTES_REMIND_HOURS = 24;
+
+/** The OT notes of an aborted operation, kept in the file when the patient is sent to OT again. */
+export const isAbortedNotesKey = (key: string) => key.startsWith("otAborted");
 
 /* ── Keywords (every text box has keywords with custom add-ons) ─────────── */
 
@@ -112,15 +176,20 @@ export const STEP_KEYWORDS_FALLBACK = [
   "Before incision", "Incision", "Capsulorhexis", "Hydrodissection", "Nucleus removal", "Cortex aspiration", "IOL insertion", "Wound closure",
 ];
 
+/** The short name of a procedure step: "Continuous curvilinear capsulorhexis (~5.0 mm)." is "Continuous curvilinear capsulorhexis". */
+const shortStep = (s: string) => s
+  .replace(/^\d+\.\s*/, "")
+  .replace(/_+/g, " ")
+  .split(/[:;,(/×]|\.(?!\d)|\s(?:with|into|of|by|in|on|at|from|for|to)\s/i)[0]
+  .replace(/\s+/g, " ")
+  .trim();
+
+export const stepName = (s: string) => shortStep(s) || s.trim().slice(0, 80);
+
 /** Short step names for "at what step" keywords, from the surgery's template steps. */
 export function stepKeywords(steps: string[]): string[] {
   const names = steps
-    .map((s) => s
-      .replace(/^\d+\.\s*/, "")
-      .replace(/_+/g, " ")
-      .split(/[:;,(/×]|\.(?!\d)|\s(?:with|into|of|by|in|on|at|from|for|to)\s/i)[0]
-      .replace(/\s+/g, " ")
-      .trim())
+    .map(shortStep)
     .filter((s) => s.length > 2 && s.length <= 45);
   return names.length ? [...new Set(names)] : STEP_KEYWORDS_FALLBACK;
 }
@@ -140,8 +209,31 @@ export interface OtNotesCopy extends OtNotesData {
   result: "UNEVENTFUL" | "EVENTFUL" | "ABORTED";
   times: { shiftedToOt: string | null; begun: string | null; anaesthesia: string | null; ended: string | null; aborted: string | null };
   event?: { reason: string; step: string; intraOp: string; postOp: string };
-  abort?: { at: string; step: string; reason: string; by: string };
+  abort?: AbortNote;
+  /** Set when the notes are frozen; kept with the notes, so both copies say the same. */
+  frozen?: { by: string; at: string };
 }
+
+/** stepNo is the place (from 0) of the aborted step among the procedure steps; -1 once that step is deleted. */
+export interface AbortNote { at: string; step: string; reason: string; by: string; stepNo?: number }
+
+/** Which procedure step the operation was aborted at, or -1 (not aborted, or the step is not in the list). */
+export function abortedStep(n: Pick<OtNotesCopy, "steps" | "abort">): number {
+  if (!n.abort) return -1;
+  const steps = n.steps ?? [];
+  if (n.abort.stepNo != null) return n.abort.stepNo < steps.length ? n.abort.stepNo : -1;
+  return steps.findIndex((s) => stepName(s) === n.abort!.step);
+}
+
+/** Keeps the aborted step marked while the steps are edited, moved, added or deleted. */
+export function followStep(before: string[], after: string[], no: number): number {
+  if (no < 0 || after[no] === before[no]) return no;
+  const i = after.indexOf(before[no]);
+  return i >= 0 ? i : after.length === before.length ? no : -1;
+}
+
+/** "6. Continuous curvilinear capsulorhexis" */
+export const abortStepText = (a: AbortNote, no: number) => (no >= 0 ? `${no + 1}. ${a.step}` : a.step || "-");
 
 export const isOtNotesCopy = (x: unknown): x is OtNotesCopy =>
   !!x && typeof x === "object" && (x as { v?: unknown }).v === 2 && typeof (x as { result?: unknown }).result === "string";
@@ -170,13 +262,14 @@ export function abortText(a: { at: string; step: string; reason: string }): stri
 export function buildOtNotesCopy(draft: OtNotesData, x: {
   outcome: OtOutcome | null;
   times: OtNotesCopy["times"];
-  abort?: { at: string; step: string; reason: string; by: string } | null;
+  abort?: AbortNote | null;
 }): OtNotesCopy {
   const base: OtNotesData = { ...draft, steps: [...(draft.steps ?? [])] };
   if (x.abort) {
     return {
       ...base,
       complications: abortText(x.abort),
+      abortInViewOf: base.abortInViewOf?.trim() || x.abort.reason,
       findings: [base.findings?.trim(), `Operation aborted at step: ${x.abort.step.trim() || "-"}.`].filter(Boolean).join("\n"),
       result: "ABORTED",
       times: x.times,

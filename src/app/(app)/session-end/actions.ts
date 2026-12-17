@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireRole, scopeDoctorId } from "@/lib/rbac";
+import { logCalendar, hospitalLabel, slotLabel } from "@/lib/calendar-log";
 import { revalidatePath } from "next/cache";
 import { istTodayStr, istHHMM } from "@/lib/ist";
 import { getDoctorSessions, dateOnlyWindow, SESSION_CLOSED_TYPE, type DoctorSession } from "@/lib/doctorSessions";
@@ -9,6 +10,7 @@ import {
   closeEndedSessions, openAppointmentsForSession, markAppointmentsIncomplete,
   SESSION_INCOMPLETE_NOTIFICATION,
 } from "@/lib/sessionClose";
+import { openOtNotesReminders, remindUnfrozenOtNotes, OT_NOTES_NOTIFICATION, type OtNotesReminder } from "@/lib/ot-notes-reminder";
 import { generateMonthlySchedule } from "@/app/(app)/appointments/availability/actions";
 
 /** The pop-up appears this many minutes before a session ends. */
@@ -52,11 +54,12 @@ export type SessionNotice = { id: string; message: string };
  * within the next 5 minutes and still has open patients (if any), plus any
  * "pushed as incomplete" notices waiting to be acknowledged.
  */
-export async function getSessionPrompt(): Promise<{ prompt: SessionPrompt | null; notices: SessionNotice[] }> {
+export async function getSessionPrompt(): Promise<{ prompt: SessionPrompt | null; notices: SessionNotice[]; otNotes: OtNotesReminder[] }> {
   const user = await requireRole("DOCTOR");
   const doctorId = scopeDoctorId(user);
 
   await closeEndedSessions();
+  await remindUnfrozenOtNotes();
 
   const today = istTodayStr();
   const nowMins = toMins(istHHMM(new Date()));
@@ -90,7 +93,13 @@ export async function getSessionPrompt(): Promise<{ prompt: SessionPrompt | null
     orderBy: { createdAt: "asc" },
   });
 
-  return { prompt, notices };
+  return { prompt, notices, otNotes: await openOtNotesReminders(user.id) };
+}
+
+/** "Not now" or "Open" on the OT notes pop-up; the reminder stays in Notifications. */
+export async function dismissOtNotesReminders(ids: string[]): Promise<void> {
+  const user = await requireRole("DOCTOR");
+  await prisma.notification.updateMany({ where: { id: { in: ids.slice(0, 200) }, userId: user.id, type: OT_NOTES_NOTIFICATION }, data: { read: true } });
 }
 
 /** Find today's live session the prompt refers to (guards against stale prompts). */
@@ -134,6 +143,7 @@ export async function markSessionIncomplete(p: Pick<SessionPrompt, "dateStr" | "
     });
   }
 
+  await logCalendar("SESSION_CLOSED", `${slotLabel(session)} · ${await hospitalLabel(p.hospitalId)} · ${marked} patient${marked === 1 ? "" : "s"} marked incomplete`, p.hospitalId);
   revalidateAll();
   return { marked };
 }
@@ -148,7 +158,7 @@ async function moveSessionStart(doctorId: string, hospitalId: string, dateStr: s
 }
 
 /**
- * "Extend by 30 minutes". Every change is saved as that date's entries in Hospital Manager:
+ * "Extend by 30 minutes". Every change is saved as that date's entries in Manager:
  *  - the month is generated first if it is not yet (same as "Generate Month"), so the day
  *    has calendar entries to edit;
  *  - the session's end moves 30 minutes later;
@@ -159,7 +169,7 @@ export async function extendSession(p: Pick<SessionPrompt, "dateStr" | "hospital
   const user = await requireRole("DOCTOR");
   const doctorId = scopeDoctorId(user);
   let session = await findSession(doctorId, p);
-  if (!session) return { error: "This session has changed. Please check your schedule in Hospital Manager." };
+  if (!session) return { error: "This session has changed. Please check your schedule in Manager." };
 
   const [y, m] = p.dateStr.split("-").map(Number);
   const monthStr  = `${y}-${String(m).padStart(2, "0")}-01`;
@@ -177,7 +187,7 @@ export async function extendSession(p: Pick<SessionPrompt, "dateStr" | "hospital
       await generateMonthlySchedule(y, m);
       sessions = await getDoctorSessions(doctorId, p.dateStr);
       session = sessions.find((s) => s.hospitalId === p.hospitalId && s.startTime === p.startTime) ?? null;
-      if (!session) return { error: "This session has changed. Please check your schedule in Hospital Manager." };
+      if (!session) return { error: "This session has changed. Please check your schedule in Manager." };
     }
   }
 
@@ -185,10 +195,10 @@ export async function extendSession(p: Pick<SessionPrompt, "dateStr" | "hospital
   if (newEnd <= toMins(session.endTime)) return { error: "The session cannot be extended past midnight." };
   const newEndStr = toHHMM(newEnd);
   if (next && newEnd >= toMins(next.endTime)) {
-    return { error: "Extending would cover your whole next session. Please adjust your schedule in Hospital Manager." };
+    return { error: "Extending would cover your whole next session. Please adjust your schedule in Manager." };
   }
   if (next && next.source !== "generated" && next.source !== "extra_op") {
-    return { error: "Your next session today comes from a monthly plan or day override. Please adjust it in Hospital Manager." };
+    return { error: "Your next session today comes from a monthly plan or day override. Please adjust it in Manager." };
   }
 
   const day = dateOnlyWindow(p.dateStr);
@@ -215,6 +225,7 @@ export async function extendSession(p: Pick<SessionPrompt, "dateStr" | "hospital
   // Next session starts within the extension: push its start to the new end (that day only)
   if (next) await moveSessionStart(doctorId, next.hospitalId, p.dateStr, next.startTime, newEndStr);
 
+  await logCalendar("SESSION_EXTENDED", `${slotLabel({ startTime: p.startTime, endTime: newEndStr })} · ${await hospitalLabel(p.hospitalId)}`, p.hospitalId);
   revalidateAll();
   return { endTime: newEndStr };
 }

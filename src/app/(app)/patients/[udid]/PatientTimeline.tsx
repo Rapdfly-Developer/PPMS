@@ -1,5 +1,6 @@
 "use client";
 
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { useState, useEffect, useTransition, useMemo } from "react";
 import {
   format,
@@ -216,7 +217,7 @@ function EventDetail({ ev }: { ev: TimelineEvent }) {
 
   if (ev.type === "COUNSELLING") return (
     <div className="mt-3 text-caption sm:text-xs text-[var(--color-ink-700)] space-y-1">
-      {d.surgery         && <p><span className="font-semibold">Surgery: </span>{d.surgery}</p>}
+      {d.surgery         && <p><span className="font-semibold">Surgery: </span>{d.surgeryParts?.surgery ? <SurgeryChip {...d.surgeryParts} /> : d.surgery}</p>}
       {d.counsellingNote && <p><span className="font-semibold">Details: </span>{d.counsellingNote}</p>}
       {d.counsellingBy   && <p><span className="font-semibold">By: </span>{d.counsellingBy}</p>}
     </div>
@@ -225,6 +226,7 @@ function EventDetail({ ev }: { ev: TimelineEvent }) {
   if (ev.type === "IPD") return (
     <div className="mt-3 text-caption sm:text-xs text-[var(--color-ink-700)] space-y-1">
       {d.admission && <p><span className="font-semibold">Admission: </span>{d.admission}</p>}
+      {d.surgeryParts?.surgery && <p><span className="font-semibold">Surgery: </span><SurgeryChip {...d.surgeryParts} /></p>}
       {d.ipdBy     && <p><span className="font-semibold">By: </span>{d.ipdBy}</p>}
     </div>
   );

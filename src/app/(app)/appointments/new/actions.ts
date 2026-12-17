@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { writeAudit } from "@/lib/audit";
 import { requirePermission, scopeDoctorId } from "@/lib/rbac";
 import { checkWithinSession } from "@/lib/doctorSessions";
 import { generateUDID } from "@/lib/udid";
@@ -119,6 +120,7 @@ export async function createWalkInEncounter(formData: FormData) {
       },
     });
     patientId = newPatient.id;
+    await writeAudit(user.id, "Patient", newPatient.id, "CREATE", {}, { moduleName: "Patient", actionType: "CREATE", hospitalId });
   }
 
   // Fetch patient for udid (needed for redirect)
@@ -195,6 +197,8 @@ export async function createWalkInEncounter(formData: FormData) {
 
     return createdVisit;
   });
+
+  await writeAudit(user.id, "Appointment", visit.appointmentId ?? visit.id, "CREATE", { dateTime: appointmentAt, isWalkIn: true }, { moduleName: "Appointment", actionType: "CREATE", hospitalId });
 
   if (intent === "addToQ") {
     redirect("/opd");

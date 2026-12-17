@@ -11,6 +11,7 @@ import type { PostOpMed } from "@/lib/ipd-emr-copy";
 import { Card } from "@/components/ui/Card";
 import { DispositionToggle, FollowUpdatesPanel, ReferralPanel } from "./DispositionPanel";
 import { useEmrActions, useIpdNote } from "./EmrActionsContext";
+import { drName } from "@/lib/doctor-name";
 
 const box = "w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-3 py-2 text-sm text-[var(--color-ink-800)] placeholder:text-[var(--color-ink-300)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-400)] focus:border-transparent disabled:opacity-100";
 const head = "text-xs font-semibold tracking-widest text-[var(--color-ink-500)] uppercase";
@@ -97,7 +98,7 @@ export function IpdHpiCard({ readOnly, extra }: { readOnly: boolean; /** Shown i
   const ipd = useIpdNote();
   const name = useSaved(ipd?.values.surgeryName ?? "", (v) => void ipd?.save({ surgeryName: v }));
   const date = useSaved(ipd?.values.surgeryDate ?? "", (v) => void ipd?.save({ surgeryDate: v }));
-  const surgeon = useSaved(ipd?.values.surgeon ?? "", (v) => void ipd?.save({ surgeon: v }));
+  const surgeon = useSaved(drName(ipd?.values.surgeon), (v) => void ipd?.save({ surgeon: v }));
   if (!ipd) return null;
   const lbl = "mb-1 block text-caption font-medium uppercase tracking-wide text-[var(--color-ink-400)]";
   return (

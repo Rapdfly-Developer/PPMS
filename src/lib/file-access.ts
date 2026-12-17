@@ -33,7 +33,7 @@ export async function canReadFile(user: SessionUser, ref: string): Promise<boole
 
 /** Every patient whose records reference this file. */
 async function patientsReferencing(ref: string): Promise<string[]> {
-  const [photos, past, results, refraction, cards, claimDocs] = await Promise.all([
+  const [photos, past, results, refraction, cards, claimDocs, counselling, ipdForms] = await Promise.all([
     prisma.patient.findMany({ where: { OR: [{ photoUrl: ref }, { aadhaarPhotoUrl: ref }] }, select: { id: true } }),
     prisma.pastExternalVisit.findMany({ where: { scanFileRef: ref }, select: { patientId: true } }),
     prisma.investigationOrder.findMany({ where: { OR: [{ resultRef: ref }, { extraResultRefs: { contains: ref } }] }, select: { visit: { select: { patientId: true } } } }),
@@ -44,6 +44,13 @@ async function patientsReferencing(ref: string): Promise<string[]> {
     }),
     prisma.patientInsurance.findMany({ where: { cardImageUrl: ref }, select: { patientId: true } }),
     prisma.insuranceClaimDocument.findMany({ where: { fileUrl: ref }, select: { claim: { select: { patientInsurance: { select: { patientId: true } } } } } }),
+    // Signed consents and payment documents are stored inside the counselling JSON columns
+    prisma.counsellingRecord.findMany({
+      where: { OR: [{ consents: { contains: ref } }, { paymentDocs: { contains: ref } }, { implantDetails: { contains: ref } }] },
+      select: { visit: { select: { patientId: true } } },
+    }),
+    // and signed consents and photos of the patient file inside its forms
+    prisma.ipdForm.findMany({ where: { OR: [{ data: { contains: ref } }, { attachments: { contains: ref } }] }, select: { admission: { select: { patientId: true } } } }),
   ]);
   return [
     ...photos.map((p) => p.id),
@@ -52,5 +59,7 @@ async function patientsReferencing(ref: string): Promise<string[]> {
     ...refraction.map((r) => r.visit.patientId),
     ...cards.map((c) => c.patientId),
     ...claimDocs.map((d) => d.claim.patientInsurance.patientId),
+    ...counselling.map((c) => c.visit.patientId),
+    ...ipdForms.map((f) => f.admission.patientId),
   ];
 }

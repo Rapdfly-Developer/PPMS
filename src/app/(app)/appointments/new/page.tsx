@@ -6,7 +6,7 @@ import { istTodayStr, istHHMM } from "@/lib/ist";
 
 // ── Auto-detect which hospital the doctor is currently scheduled at ───────────
 // Uses the same sessions the server checks when the walk-in is saved
-// (Hospital Manager calendar, overrides, leave, extra OP, else weekly template).
+// (Manager calendar, overrides, leave, extra OP, else weekly template).
 
 async function detectCurrentHospital(
   doctorId: string,

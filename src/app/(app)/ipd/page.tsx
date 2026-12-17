@@ -1,8 +1,8 @@
 import { requirePermission, userCan } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { visitRecordScope } from "@/lib/patient-access";
-import { completion } from "@/lib/ipd";
-import { IpdClient, type IpdRow } from "./IpdClient";
+import { loadIpdRows } from "@/lib/inpatient-lists";
+import { IpdClient } from "./IpdClient";
 import type { UpcomingRow } from "./UpcomingList";
 
 export const metadata = { title: "IPD" };
@@ -11,48 +11,7 @@ export default async function IpdPage() {
   const user = await requirePermission("ipd.view");
   const scope = (await visitRecordScope(user)) ?? { id: "__no_scope__" };
 
-  // A patient enters IPD once the visit with a saved Admit tab is finalized and signed.
-  const admissions = await prisma.ipdAdmission.findMany({
-    where: { visit: { ...scope, finalizedAt: { not: null } } },
-    orderBy: { admittedOn: "desc" },
-    include: {
-      forms: { select: { key: true, frozen: true } },
-      visit: {
-        select: {
-          finalizedAt: true,
-          patient: { select: { id: true, name: true, udid: true, uhid: true, age: true, sex: true, mobile: true, photoUrl: true } },
-          doctor: { select: { name: true } },
-          diagnoses: { select: { description: true, laterality: true }, orderBy: { createdAt: "asc" } },
-        },
-      },
-    },
-  });
-
-  // Each patient is listed once: their latest admission (admissions are newest first)
-  const seenAdmitted = new Set<string>();
-  const rows: IpdRow[] = admissions.filter((a) => !seenAdmitted.has(a.patientId) && !!seenAdmitted.add(a.patientId)).map((a) => ({
-    id: a.id,
-    patient: { ...a.visit.patient, udid: a.visit.patient.udid ?? a.visit.patient.id },
-    doctor: a.visit.doctor.name,
-    diagnoses: a.visit.diagnoses,
-    type: a.admissionType,
-    typeOther: a.admissionTypeOther,
-    reason: a.admissionReason,
-    surgery: a.surgery,
-    laterality: a.laterality,
-    implant: a.implant,
-    anaesthesia: a.anaesthesia,
-    admittedOn: a.admittedOn.toISOString(),
-    surgeryDate: a.surgeryDate?.toISOString() ?? null,
-    expectedDischarge: a.expectedDischarge?.toISOString() ?? null,
-    dischargedAt: a.dischargedAt?.toISOString() ?? null,
-    ward: a.ward,
-    wardType: a.wardType,
-    floor: a.floor,
-    fileNo: a.fileNo,
-    status: a.status,
-    ...completion(a.admissionType, a.forms, a.fileTabs),
-  }));
+  const rows = await loadIpdRows(user);
 
   // Upcoming: Fit for surgery (with or without the advance), date confirmed, not yet admitted
   const partial = await prisma.counsellingRecord.findMany({

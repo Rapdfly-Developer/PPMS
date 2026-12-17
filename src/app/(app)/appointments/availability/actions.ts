@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/rbac";
+import { logCalendar, hospitalLabel, slotLabel, dayLabel, daysLabel, monthLabel } from "@/lib/calendar-log";
 import { revalidatePath } from "next/cache";
 import {
   scheduleDate, scheduleDateKey, istWeekdayOf, daysInMonth, ymd, istMonthWindow, istDayWindow, istTodayStr, istDayRange,
@@ -20,6 +21,7 @@ function toMins(t: string) {
 function timesOverlap(s1: string, e1: string, s2: string, e2: string) {
   return toMins(s1) < toMins(e2) && toMins(e1) > toMins(s2);
 }
+const halfLabel = (h?: string | null) => (h === "MORNING" ? "Morning" : h === "AFTERNOON" ? "Afternoon" : "");
 function revalidate() {
   revalidatePath("/appointments/availability");
 }
@@ -96,6 +98,7 @@ export async function upsertWeekly(data: {
       data: { doctorId, hospitalId: data.hospitalId, weekday: data.weekday, startTime: data.startTime, endTime: data.endTime, slotMins: data.slotMins, maxPatients: data.maxPatients, status: data.status },
     });
   }
+  await logCalendar(data.id ? "SLOT_CHANGED" : "SLOT_ADDED", `${BATCH_DAYS[data.weekday]} · ${slotLabel(data)} · ${await hospitalLabel(data.hospitalId)}`, data.hospitalId);
   revalidate();
   return { ok: true };
 }
@@ -141,19 +144,22 @@ export async function upsertWeeklyBatch(data: {
       })
     )
   );
+  await logCalendar("SLOT_ADDED", `${data.weekdays.map((wd) => BATCH_DAYS[wd]).join(", ")} · ${slotLabel(data)} · ${await hospitalLabel(data.hospitalId)}`, data.hospitalId);
   revalidate();
   return { ok: true, saved: data.weekdays };
 }
 
 export async function deleteWeekly(id: string) {
   const doctorId = await getDoctorId();
-  await prisma.doctorAvailability.delete({ where: { id, doctorId } });
+  const slot = await prisma.doctorAvailability.delete({ where: { id, doctorId } });
+  await logCalendar("SLOT_REMOVED", `${BATCH_DAYS[slot.weekday]} · ${slotLabel(slot)} · ${await hospitalLabel(slot.hospitalId)}`, slot.hospitalId);
   revalidate();
 }
 
 export async function toggleWeeklyStatus(id: string, status: string) {
   const doctorId = await getDoctorId();
-  await prisma.doctorAvailability.update({ where: { id, doctorId }, data: { status } });
+  const slot = await prisma.doctorAvailability.update({ where: { id, doctorId }, data: { status } });
+  await logCalendar(status === "ACTIVE" ? "SLOT_ON" : "SLOT_OFF", `${BATCH_DAYS[slot.weekday]} · ${slotLabel(slot)} · ${await hospitalLabel(slot.hospitalId)}`, slot.hospitalId);
   revalidate();
 }
 
@@ -286,6 +292,7 @@ export async function generateMonthlySchedule(year: number, month: number) {
   }
 
   await prisma.generatedSchedule.createMany({ data: rows });
+  await logCalendar("MONTH_GENERATED", monthLabel(year, month));
   revalidate();
 }
 
@@ -316,6 +323,7 @@ export async function copyPreviousMonth(year: number, month: number) {
   }
 
   await prisma.generatedSchedule.createMany({ data: rows });
+  await logCalendar("MONTH_COPIED", `${monthLabel(prevYear, prevMonth)} to ${monthLabel(year, month)}`);
   revalidate();
 }
 
@@ -331,7 +339,8 @@ export async function updateGeneratedDay(
 ) {
   const doctorId = await getDoctorId();
   await assertGeneratedNotPast(id, doctorId);
-  await prisma.generatedSchedule.update({ where: { id, doctorId }, data: { ...data, isModified: true } });
+  const day = await prisma.generatedSchedule.update({ where: { id, doctorId }, data: { ...data, isModified: true } });
+  await logCalendar("DAY_CHANGED", `${dayLabel(scheduleDateKey(day.date))} · ${slotLabel(day)} · ${await hospitalLabel(day.hospitalId)}`, day.hospitalId);
   revalidate();
 }
 
@@ -339,7 +348,8 @@ export async function updateGeneratedDay(
 export async function deleteGeneratedDay(id: string) {
   const doctorId = await getDoctorId();
   await assertGeneratedNotPast(id, doctorId);
-  await prisma.generatedSchedule.delete({ where: { id, doctorId } });
+  const day = await prisma.generatedSchedule.delete({ where: { id, doctorId } });
+  await logCalendar("DAY_REMOVED", `${dayLabel(scheduleDateKey(day.date))} · ${slotLabel(day)} · ${await hospitalLabel(day.hospitalId)}`, day.hospitalId);
   revalidate();
 }
 
@@ -360,6 +370,7 @@ export async function bulkAssignDays(data: {
       data: { doctorId, date: scheduleDate(dateStr), hospitalId: data.hospitalId, startTime: data.startTime, endTime: data.endTime, slotMins: data.slotMins, maxPatients: data.maxPatients, isModified: true },
     });
   }
+  await logCalendar("DAYS_ASSIGNED", `${daysLabel(data.dates)} · ${slotLabel(data)} · ${await hospitalLabel(data.hospitalId)}`, data.hospitalId);
   revalidate();
 }
 
@@ -384,6 +395,7 @@ export async function addLeave(data: {
       status: "ACTIVE",
     })),
   });
+  await logCalendar("LEAVE_ADDED", [daysLabel(data.dates), halfLabel(data.halfPeriod), data.hospitalId ? await hospitalLabel(data.hospitalId) : "All hospitals", data.reason].filter(Boolean).join(" · "), data.hospitalId);
   revalidate();
 }
 
@@ -401,6 +413,7 @@ export async function addExtraOP(data: {
   await prisma.scheduleException.create({
     data: { doctorId, date: scheduleDate(data.date), type: "EXTRA_OP", hospitalId: data.hospitalId, startTime: data.startTime, endTime: data.endTime, slotMins: data.slotMins, maxPatients: data.maxPatients, isRecurring: false, status: "ACTIVE" },
   });
+  await logCalendar("EXTRA_OP_ADDED", `${dayLabel(data.date)} · ${slotLabel(data)} · ${await hospitalLabel(data.hospitalId)}`, data.hospitalId);
   revalidate();
 }
 
@@ -409,7 +422,8 @@ export async function cancelScheduleException(id: string) {
   const doctorId = await getDoctorId();
   const exc = await prisma.scheduleException.findFirst({ where: { id, doctorId }, select: { date: true } });
   if (exc && isPastDate(scheduleDateKey(exc.date))) throw new Error(PAST_DATE_MSG);
-  await prisma.scheduleException.update({ where: { id, doctorId }, data: { status: "CANCELLED" } });
+  const gone = await prisma.scheduleException.update({ where: { id, doctorId }, data: { status: "CANCELLED" } });
+  await logCalendar(gone.type === "EXTRA_OP" ? "EXTRA_OP_REMOVED" : "LEAVE_REMOVED", [dayLabel(scheduleDateKey(gone.date)), halfLabel(gone.halfPeriod), gone.hospitalId && await hospitalLabel(gone.hospitalId)].filter(Boolean).join(" · "), gone.hospitalId);
   revalidate();
 }
 
@@ -437,6 +451,7 @@ export async function addRecurringLeave(data: {
     cur.setUTCDate(cur.getUTCDate() + 7);
   }
   await prisma.scheduleException.createMany({ data: rows });
+  await logCalendar("LEAVE_RECURRING", [`Every ${BATCH_DAYS[data.weekday]} until ${dayLabel(data.untilDate)}`, halfLabel(data.halfPeriod), data.hospitalId ? await hospitalLabel(data.hospitalId) : "All hospitals", data.reason].filter(Boolean).join(" · "), data.hospitalId);
   revalidate();
 }
 

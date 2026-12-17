@@ -2,6 +2,8 @@
 // counselling action is audited) plus the timestamps stored on the records.
 import { toDateDay } from "@/lib/ist";
 import { prisma } from "@/lib/prisma";
+import { drName } from "@/lib/doctor-name";
+import { withDoctorTitles } from "@/lib/doctor-titles";
 
 export type ActivityTone = "primary" | "amber" | "emerald" | "orange" | "slate" | "red";
 /** Milestones also shown on the patient's Time Stamp calendar. */
@@ -60,7 +62,7 @@ export async function getCounsellingActivity(input: {
   // EMR origin (the visit date has no time; the audited EMR save below carries the real time)
   const emrSaved = logs.some((l) => l.entityType === "Visit" && l.action === "SURGICAL_COUNSELLING_SAVE");
   if (!emrSaved) {
-    ev.push({ at: at(input.finalizedAt ?? input.visitDate), title: "Surgery advised in the EMR visit", detail: input.surgery, by: `Dr. ${input.doctorName}`, tone: "slate" });
+    ev.push({ at: at(input.finalizedAt ?? input.visitDate), title: "Surgery advised in the EMR visit", detail: input.surgery, by: drName(input.doctorName), tone: "slate" });
   }
   if (input.finalizedAt) {
     ev.push({ at: at(input.finalizedAt), title: "Visit finalized & signed — added to Counselling", tone: "slate" });
@@ -151,5 +153,5 @@ export async function getCounsellingActivity(input: {
     }
   }
 
-  return ev.sort((a, b) => b.at.localeCompare(a.at));
+  return withDoctorTitles(visitId, ev.sort((a, b) => b.at.localeCompare(a.at)));
 }

@@ -188,6 +188,47 @@ export const PERMISSION_GROUPS: {
     ],
   },
 
+  // ── Counselling ───────────────────────────────────────────────────────────
+  {
+    category: "Counselling",
+    permissions: [
+      { key: "counselling.view",     label: "View Counselling",          description: "See patients advised surgery, their counselling status and sheets" },
+      { key: "counselling.edit",     label: "Fill Counselling",          description: "Fill the counselling sheet, consents, education and diet, advance and pre-op time; reschedule a no-show" },
+      { key: "counselling.reports",  label: "Upload Reports",            description: "Upload investigation reports from the counselling screen" },
+      { key: "counselling.addInvestigations", label: "Add Investigations", description: "Order more investigations from the counselling screen (in view of)" },
+      { key: "counselling.fit",      label: "Proceed for Eligibility",   description: "Mark the patient fit to proceed once the reports are seen, revert or reopen it, or mark the date not confirmed" },
+      { key: "counselling.print",    label: "Print Counselling",         description: "Print the counselling sheet, consents, education and diet" },
+    ],
+  },
+
+  // ── IPD ───────────────────────────────────────────────────────────────────
+  {
+    category: "IPD",
+    permissions: [
+      { key: "ipd.view",        label: "View IPD",               description: "See admitted patients, today's IPD list in OPD, and open the patient file" },
+      { key: "ipd.admit",       label: "Admit Patient",          description: "Use the Admit tab in the EMR, and change the type of admission" },
+      { key: "ipd.edit",        label: "Fill Patient File",      description: "Fill, freeze and attach photos to the patient file forms; treatment, nurse notes, ward, floor and file no." },
+      { key: "ipd.doctorNotes", label: "Write Doctor's Notes",   description: "Add and edit Doctor's Notes in the patient file, with their medicine changes" },
+      { key: "ipd.shiftOt",     label: "Shift to OT",            description: "Shift the file to OT, and send an aborted patient to OT again" },
+      { key: "ipd.discharge",   label: "Discharge",              description: "Sign the discharge summary with OTP, discharge the patient and send the file to the Patient Library" },
+      { key: "ipd.print",       label: "Print Patient File",     description: "Print consents, OT notes and the discharge summary from the patient file" },
+    ],
+  },
+
+  // ── OT ────────────────────────────────────────────────────────────────────
+  {
+    category: "OT",
+    permissions: [
+      { key: "ot.view",      label: "View OT",              description: "See the OT lists, today's OT list in OPD, and open the OT file" },
+      { key: "ot.arrange",   label: "Arrange OT Order",     description: "Drag the patient cards to set who goes first" },
+      { key: "ot.verify",    label: "Verify Forms in OT",   description: "Unfreeze, verify and freeze the forms in OT and give the final confirmation" },
+      { key: "ot.operate",   label: "Run the Operation",    description: "Begin operation, anaesthesia, end operation, abort, and record the status; correct or uncheck these steps" },
+      { key: "ot.notes",     label: "Complete OT Notes",    description: "Fill and freeze the OT notes, fill post-op notes, and forms opened for editing in OT" },
+      { key: "ot.shiftWard", label: "Shift to Ward",        description: "Shift the file back to the IPD ward after the operation" },
+      { key: "ot.print",     label: "Print OT File",        description: "Print the OT notes, consents and discharge summary from the OT file" },
+    ],
+  },
+
   // ── Reports & Analytics ───────────────────────────────────────────────────
   {
     category: "Reports & Analytics",
@@ -212,7 +253,8 @@ export const PERMISSION_GROUPS: {
     permissions: [
       { key: "settings.view",   label: "View Settings",    description: "Read clinic settings and configuration" },
       { key: "settings.manage", label: "Manage Settings",  description: "Update clinic name, hospital details, working hours and preferences" },
-      { key: "hospital.manage", label: "Hospital Manager", description: "Access the hospital manager to configure availability and slots" },
+      { key: "hospital.manage", label: "Manager", description: "Access Manager to configure availability and slots" },
+      { key: "manager.usersLog", label: "View Users Log", description: "Open the Users log in Manager: what everyone at the hospital did, day by day" },
     ],
   },
 

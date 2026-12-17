@@ -1,11 +1,15 @@
 import { closeEndedSessions, isAppointmentSessionClosed, isAppointmentSessionOver, type SessionCache } from "@/lib/sessionClose";
 import { istTodayRange } from "@/lib/ist";
-import { requirePermission, scopeDoctorId } from "@/lib/rbac";
+import { requirePermission, scopeDoctorId, userCan } from "@/lib/rbac";
+import { visitRecordScope } from "@/lib/patient-access";
+import { loadRelatedPatients } from "@/lib/related-patients";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { startOfDay, subDays, format } from "date-fns";
 import { complaintText } from "@/lib/appointment-cc";
-import { PatientsClient } from "./PatientsClient";
+import { PatientsClient, type LibraryTab } from "./PatientsClient";
 import { getNoShowRegistry, noShowScopeFor } from "@/lib/noShowRegistry";
+import { NO_SHOW_KIND_ORDER } from "@/lib/noShowKinds";
 
 export default async function PatientsPage({
   searchParams,
@@ -67,9 +71,20 @@ export default async function PatientsPage({
   // No Show Registry — card count and list both come from these records.
   const noShowRecords = await getNoShowRegistry(await noShowScopeFor(user));
   const noShowPatientIds = [...new Set(noShowRecords.map(r => r.patientId))];
+  // Each type's patients; a patient with two types of no-show counts under both, so the total is the sum of the tabs
+  const noShowsOf = (shown?: Set<string>) => NO_SHOW_KIND_ORDER.map(k => ({
+    part: k, ids: [...new Set(noShowRecords.filter(r => r.kind === k && (!shown || shown.has(r.patientId))).map(r => r.patientId))],
+  }));
+  const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
   // ── List conditions ─────────────────────────────────────────────────────────
-  const listConds = [...scopeConds];
+  // No Show Registry tabs: one per type, then all of them together
+  const noShowTab = opStatusFilter !== "noshowreg" ? null
+    : sp.tab === "total" ? "total" as const : NO_SHOW_KIND_ORDER.find(k => k === sp.tab) ?? NO_SHOW_KIND_ORDER[0];
+  const listedNoShows = noShowTab && noShowTab !== "total" ? noShowRecords.filter(r => r.kind === noShowTab) : noShowRecords;
+
+  // Filters only; who is listed (card and tab) is added below.
+  const listConds: typeof scopeConds = [];
   if (q) {
     listConds.push({
       OR: [
@@ -109,26 +124,79 @@ export default async function PatientsPage({
   // The day runs midnight to midnight IST. A patient finalized today is in Dispensed Today
   // only; at 12 am IST they move to Total Dispensed.
   const { dayStart: listToday, dayEnd: listTodayEnd } = istTodayRange();
-  const finalizedTodayVisit = { finalizedAt: { gte: listToday, lte: listTodayEnd }, appointment: { status: "DISPENSED", consultationStatus: "FINALIZED" } };
-  if (opStatusFilter === "dispensed") {
-    listConds.push({ visits: { some: finalizedTodayVisit } });
-  }
-  if (opStatusFilter === "totaldispensed") {
-    // Patients with at least one completed consultation who are NOT currently in queue today
-    // and were not finalized today (those are still in Dispensed Today)
-    listConds.push({
+  const finalizedTodayVisit: Prisma.VisitWhereInput = { finalizedAt: { gte: listToday, lte: listTodayEnd }, appointment: { status: "DISPENSED", consultationStatus: "FINALIZED" } };
+  const opdTodayWhere: Prisma.PatientWhereInput = { AND: [...scopeConds, { visits: { some: finalizedTodayVisit } }] };
+  // Patients with at least one completed consultation who are NOT currently in queue today
+  // and were not finalized today (those are still in Dispensed Today)
+  const opdTotalWhere: Prisma.PatientWhereInput = {
       AND: [
+        ...scopeConds,
         { appointments: { some: { status: "DISPENSED", consultationStatus: "FINALIZED" } } },
         { appointments: { none: { status: { in: ["CONFIRMED", "PARTIAL_DISPENSE"] }, dateTime: { gte: listToday, lte: listTodayEnd } } } },
         { visits: { none: finalizedTodayVisit } },
       ],
-    });
-  }
-  if (opStatusFilter === "noshowreg") {
-    listConds.push({ id: { in: noShowPatientIds } });
+  };
+
+  // IPD tabs of the two Dispensed cards: discharged patients who came to the library from IPD, today or ever
+  // (at the end of the day after discharge, or when sent sooner),
+  // with the same reach as the IPD module. Only for those who can open IPD.
+  const ipdScope = userCan(user, "ipd.view") ? await visitRecordScope(user) : null;
+  const libraryNow = new Date();
+  const dischargedAdmission = (todayOnly: boolean) => ({
+    status: "DISCHARGED", libraryAt: todayOnly ? { gte: listToday, lte: libraryNow } : { lte: libraryNow },
+  });
+  const ipdWhere = (todayOnly: boolean): Prisma.PatientWhereInput => ({
+    visits: { some: { ...ipdScope, finalizedAt: { not: null }, ipdAdmission: { is: dischargedAdmission(todayOnly) } } },
+  });
+  // The card's number: OPD and IPD added up, as its Total tab lists them
+  const dispensedCount = async (todayOnly: boolean) => sum(await Promise.all([
+    prisma.patient.count({ where: todayOnly ? opdTodayWhere : opdTotalWhere }),
+    ipdScope ? prisma.patient.count({ where: ipdWhere(todayOnly) }) : 0,
+  ]));
+
+  const isToday = opStatusFilter === "dispensed";
+  const hasTabs = !!ipdScope && (isToday || opStatusFilter === "totaldispensed");
+  const tab = hasTabs && (sp.tab === "ipd" || sp.tab === "total") ? sp.tab : "opd";
+  const opdWhere = isToday ? opdTodayWhere : opdTotalWhere;
+
+  if (isToday || opStatusFilter === "totaldispensed") {
+    listConds.unshift(tab === "ipd" ? ipdWhere(isToday) : tab === "total" ? { OR: [opdWhere, ipdWhere(isToday)] } : opdWhere);
+  } else {
+    listConds.unshift(...scopeConds);
+    if (noShowTab) listConds.push({ id: { in: [...new Set(listedNoShows.map(r => r.patientId))] } });
   }
 
   const listWhere: any = listConds.length > 0 ? { AND: listConds } : {};
+  // Tab counts follow the filters, like the list
+  const tabFilters = listConds.slice(1);
+  let tabCounts: Partial<Record<LibraryTab, number>> | null = null;
+  // A Total tab lists every row of the other tabs, so a patient in two of them is there twice, once for each
+  let parts: { part: Exclude<LibraryTab, "total">; ids: string[] }[] | null = null;
+  if (noShowTab) {
+    const shown = new Set((await prisma.patient.findMany({
+      where: { AND: [...listConds.slice(0, -1), { id: { in: noShowPatientIds } }] }, select: { id: true },
+    })).map(p => p.id));
+    const kinds = noShowsOf(shown);
+    tabCounts = { total: sum(kinds.map(k => k.ids.length)) };
+    for (const k of kinds) tabCounts[k.part] = k.ids.length;
+    if (noShowTab === "total") parts = kinds;
+  } else if (hasTabs) {
+    const idsOf = async (where: Prisma.PatientWhereInput) => (await prisma.patient.findMany({ where: { AND: [where, ...tabFilters] }, select: { id: true } })).map(p => p.id);
+    const [opd, ipd] = await Promise.all([idsOf(opdWhere), idsOf(ipdWhere(isToday))]);
+    tabCounts = { opd: opd.length, ipd: ipd.length, total: opd.length + ipd.length };
+    if (tab === "total") parts = [{ part: "opd", ids: opd }, { part: "ipd", ids: ipd }];
+  }
+
+  // Each patient's latest discharge, for the order and the details of the IPD and Total tabs
+  const discharges = hasTabs && tab !== "opd" ? await prisma.ipdAdmission.findMany({
+    where: { ...dischargedAdmission(isToday), visit: { ...ipdScope, finalizedAt: { not: null } } },
+    orderBy: { dischargedAt: "desc" },
+    select: { id: true, patientId: true, dischargedAt: true },
+  }) : [];
+  const dischargeOf = new Map<string, { id: string; at: number }>();
+  for (const x of discharges) {
+    if (!dischargeOf.has(x.patientId)) dischargeOf.set(x.patientId, { id: x.id, at: x.dischargedAt?.getTime() ?? 0 });
+  }
 
   // Filter options come from scopeWhere, not listWhere: they must stay stable
   // as filters are applied, otherwise picking a diagnosis empties the complaint
@@ -185,7 +253,37 @@ export default async function PatientsPage({
   let total: number;
   let patients: Awaited<ReturnType<typeof prisma.patient.findMany<{ include: typeof patientInclude }>>>;
 
-  if (sortBy === "lastvisit") {
+  // Which tab each listed row belongs to (the open one, outside Total)
+  let rowParts: LibraryTab[] = [];
+
+  if (parts) {
+    const slim = new Map((await prisma.patient.findMany({
+      where:  { id: { in: [...new Set(parts.flatMap(x => x.ids))] } },
+      select: { id: true, name: true, createdAt: true, visits: { where: patientInclude.visits.where, orderBy: { date: "desc" }, take: 1, select: { date: true } } },
+    })).map(p => [p.id, p]));
+    const latestNoShow = new Map<string, number>();
+    for (const r of listedNoShows) {
+      const key = `${r.kind}:${r.patientId}`;
+      latestNoShow.set(key, Math.max(latestNoShow.get(key) ?? 0, new Date(r.arrivedAt ?? r.dateTime).getTime()));
+    }
+    const rows = parts.flatMap(({ part, ids }) => ids.flatMap(id => {
+      const p = slim.get(id);
+      if (!p) return [];
+      const at = part === "opd" ? p.visits[0]?.date.getTime() : part === "ipd" ? dischargeOf.get(id)?.at : latestNoShow.get(`${part}:${id}`);
+      return [{ id, part, name: p.name, createdAt: p.createdAt.getTime(), at: at ?? 0 }];
+    }));
+    rows.sort((a, b) =>
+      sortBy === "lastvisit" ? b.at - a.at :
+      sortBy === "oldest"    ? a.createdAt - b.createdAt :
+      sortBy === "name"      ? a.name.localeCompare(b.name) :
+                               b.createdAt - a.createdAt);
+    total = rows.length;
+    const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
+    const full = new Map((await prisma.patient.findMany({ where: { id: { in: pageRows.map(r => r.id) } }, include: patientInclude })).map(p => [p.id, p]));
+    const shownRows = pageRows.filter(r => full.has(r.id));
+    patients = shownRows.map(r => full.get(r.id)!);
+    rowParts = shownRows.map(r => r.part);
+  } else if (sortBy === "lastvisit") {
     const allSlim = await prisma.patient.findMany({
       where:  listWhere,
       // Same visits as the "last visit" date each card shows, so the order matches it
@@ -194,11 +292,14 @@ export default async function PatientsPage({
     if (opStatusFilter === "noshowreg") {
       // No Show Registry cards show each patient's most recent no-show, so order by that
       const latestNoShow = new Map<string, number>();
-      for (const r of noShowRecords) {
+      for (const r of listedNoShows) {
         const t = new Date(r.arrivedAt ?? r.dateTime).getTime();
         if (t > (latestNoShow.get(r.patientId) ?? 0)) latestNoShow.set(r.patientId, t);
       }
       allSlim.sort((a, b) => (latestNoShow.get(b.id) ?? 0) - (latestNoShow.get(a.id) ?? 0));
+    } else if (tab !== "opd") {
+      // Latest discharge
+      allSlim.sort((a, b) => (dischargeOf.get(b.id)?.at ?? 0) - (dischargeOf.get(a.id)?.at ?? 0));
     } else {
       allSlim.sort((a, b) => (b.visits[0]?.date?.getTime() ?? 0) - (a.visits[0]?.date?.getTime() ?? 0));
     }
@@ -225,20 +326,10 @@ export default async function PatientsPage({
     recentReg,
   ] = await Promise.all([
     // All-time dispensed: doctor-finalized consultation ever AND not currently in queue today
-    prisma.patient.count({
-      where: {
-        AND: [
-          ...scopeConds,
-          { appointments: { some:  { status: "DISPENSED", consultationStatus: "FINALIZED" } } },
-          { appointments: { none:  { status: { in: ["CONFIRMED", "PARTIAL_DISPENSE"] }, dateTime: { gte: listToday, lte: listTodayEnd } } } },
-          { visits: { none: finalizedTodayVisit } },
-        ],
-      },
-    }),
+    // (plus everyone sent from IPD, for those who can open IPD)
+    dispensedCount(false),
     prisma.patient.count({ where: { AND: [...scopeConds, { category: { in: ["ECHS", "INSURANCE"] } }] } }),
-    prisma.patient.count({
-      where: { AND: [...scopeConds, { visits: { some: finalizedTodayVisit } }] },
-    }),
+    dispensedCount(true),
     prisma.patient.groupBy({
       by:    ["category"],
       where: scopeWhere,
@@ -292,7 +383,31 @@ export default async function PatientsPage({
     }
   }
 
-  const serialized = patients.map(p => ({
+  const pageIdsNow = [...new Set(patients.map(p => p.id))];
+  const partOf = (i: number): LibraryTab => rowParts[i] ?? noShowTab ?? tab;
+  const pageDischarges = tab === "opd" ? [] : await prisma.ipdAdmission.findMany({
+    where: { id: { in: pageIdsNow.map(id => dischargeOf.get(id)?.id).filter((x): x is string => !!x) } },
+    select: {
+      patientId: true, admittedOn: true, dischargedAt: true, admissionType: true, surgery: true, laterality: true, anaesthesia: true,
+      visit: { select: { generalExam: { select: { chiefComplaint: true } }, diagnoses: { select: { description: true, laterality: true, status: true }, orderBy: { createdAt: "asc" } } } },
+    },
+  });
+  const ipdOf = new Map(pageDischarges.map(a => [a.patientId, {
+    admittedOn:   a.admittedOn.toISOString(),
+    dischargedAt: a.dischargedAt?.toISOString() ?? null,
+    surgery:      a.admissionType === "PRE_OP" ? a.surgery : null,
+    laterality:   a.laterality,
+    anaesthesia:  a.anaesthesia,
+    chiefComplaint: a.visit.generalExam?.chiefComplaint ?? null,
+    diagnoses:    a.visit.diagnoses.map(d => ({ description: d.description, laterality: d.laterality ?? null, status: d.status ?? null })),
+  }]));
+
+  const relatedOf = await loadRelatedPatients(pageIdsNow);
+
+  const serialized = patients.map((p, i) => ({
+    related:      relatedOf.get(p.id) ?? [],
+    part:         partOf(i),
+    ipd:          partOf(i) === "ipd" ? ipdOf.get(p.id) ?? null : null,
     id:           p.id,
     udid:         p.udid ?? "",
     uhid:         p.uhid ?? "",
@@ -309,6 +424,7 @@ export default async function PatientsPage({
     chiefComplaint: p.visits[0]?.generalExam?.chiefComplaint ?? (p as any).complaint ?? null,
     photoUrl:      p.photoUrl ?? null,
     dispensedApptId: (
+      partOf(i) === "opd" &&
       p.visits[0]?.appointment?.status === "DISPENSED" &&
       p.visits[0]?.appointment?.consultationStatus === "FINALIZED" &&
       p.visits[0]?.finalizedAt != null
@@ -329,7 +445,7 @@ export default async function PatientsPage({
     photoUrl:  p.photoUrl ?? null,
   }));
 
-  const noShowRegSerialized = noShowRecords.map((a) => ({
+  const noShowRegSerialized = listedNoShows.map((a) => ({
     id:            a.id,
     kind:          a.kind,
     patientId:     a.patientId,
@@ -382,7 +498,9 @@ export default async function PatientsPage({
         sortBy={sortBy}
         isHospital={isHospital}
         activeCard={activeCard}
-        kpis={{ totalDispensed, insurancePatients, todayDispensed, noShowPatients: noShowPatientIds.length }}
+        tab={noShowTab ?? tab}
+        tabCounts={tabCounts}
+        kpis={{ totalDispensed, insurancePatients, todayDispensed, noShowPatients: sum(noShowsOf().map(k => k.ids.length)) }}
         trendData={trendData}
         catDist={catGroups.map(g => ({ category: g.category, count: g._count.id }))}
         recentReg={recentSerialized}

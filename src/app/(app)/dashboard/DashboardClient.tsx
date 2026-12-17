@@ -3,14 +3,20 @@
 import { useState, useMemo, useEffect, useTransition, type ReactNode } from "react";
 import { format } from "date-fns";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ChevronDown, Plus, Building2, Phone, LogIn, Loader2,
   Sun, Sunset, Moon, CalendarX2, Calendar, CalendarDays, PersonStanding, Clock, Undo2, Trash2, Timer, CheckCircle2, CheckCheck,
+  Stethoscope, BedDouble, Scissors,
 } from "lucide-react";
 import clsx from "clsx";
 import { deleteWalkInVisit, undoQueueEntry, undoPartialDispense } from "@/app/(app)/appointments/actions";
 import { ComplaintChips } from "@/components/ui/ComplaintChips";
 import { TealSelect } from "@/components/ui/TealSelect";
+import type { IpdRow } from "@/app/(app)/ipd/IpdClient";
+import { otToday, type OtRow } from "@/app/(app)/ot/OtClient";
+import { BrowserTabs } from "@/components/ui/BrowserTabs";
+import { IpdQueue, OtQueue } from "@/app/(app)/opd/InpatientQueue";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 interface Appt {
@@ -53,6 +59,9 @@ export interface DashboardProps {
   newEncounterLabel: string;
   /** Where the Back button on the patient profile should navigate to. Defaults to "/dashboard". */
   returnTo?:         string;
+  /** Today's IPD and OT lists; each one given adds its tab beside OPD. */
+  ipdRows?:          IpdRow[];
+  otRows?:           OtRow[];
 }
 
 /* ── Status config ──────────────────────────────────────────────────────── */
@@ -316,14 +325,44 @@ function ApptRow({ appt, serial, canManageQueue, canViewPatient, returnTo }: { a
   );
 }
 
+/* ── OPD / IPD / OT tabs (browser-style, as in Counselling) ─────────────── */
+type ModuleTab = "opd" | "ipd" | "ot";
+const MODULE_TAB_META: Record<ModuleTab, { label: string; glyph: ReactNode; icon: string; pill: string }> = {
+  opd: { label: "OPD", glyph: <Stethoscope size={13} />, icon: "bg-[var(--color-primary-100)] text-[var(--color-primary-700)]", pill: "bg-[var(--color-primary-100)] text-[var(--color-primary-700)]" },
+  ipd: { label: "IPD", glyph: <BedDouble size={13} />,   icon: "bg-sky-100 text-sky-600",       pill: "bg-sky-100 text-sky-700" },
+  ot:  { label: "OT",  glyph: <Scissors size={13} />,    icon: "bg-violet-100 text-violet-600", pill: "bg-violet-100 text-violet-700" },
+};
+
+function ModuleTabs({ tabs, active, onSelect, children }: { tabs: { key: ModuleTab; count: number }[]; active: ModuleTab; onSelect: (key: ModuleTab) => void; children: ReactNode }) {
+  const select = (key: string) => {
+    onSelect(key as ModuleTab);
+    // Also kept in the URL, so Back from a patient returns to the same tab
+    window.history.replaceState(null, "", key === "opd" ? "/opd" : `/opd?tab=${key}`);
+  };
+  return (
+    <div>
+      <BrowserTabs label="Today's patients" active={active} onSelect={select} tabs={tabs.map((t) => ({ ...MODULE_TAB_META[t.key], ...t }))} />
+      <div role="tabpanel" className={clsx("rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 space-y-5", tabs[0].key === active && "rounded-tl-none")}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /* ── Main component ─────────────────────────────────────────────────────── */
 export function DashboardClient({
   scope, permissions, displayName, bannerTitle, bannerSubtitle, todayLabel, appts, filterOptions,
   newEncounterHref, newEncounterLabel, hospitalLogoUrl, returnTo = "/dashboard",
+  ipdRows, otRows,
 }: DashboardProps) {
   // Same rule as userCan() in lib/rbac, so the UI hides exactly what the server
   // would refuse. The server actions enforce it independently.
   const can = (p: string) => permissions.includes("*") || permissions.includes(p);
+  // OPD opens by default. A click switches at once; a new URL (Back, sidebar) sets the tab too.
+  const tabParam = useSearchParams().get("tab");
+  const [pickedTab, setPickedTab] = useState<string | null>(tabParam);
+  const [seenParam, setSeenParam] = useState<string | null>(tabParam);
+  if (tabParam !== seenParam) { setSeenParam(tabParam); setPickedTab(tabParam); }
   const [selectedFilter, setSelectedFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter]     = useState<VisitTypeFilterKey>("ALL");
   const [greetHour, setGreetHour]           = useState<number | null>(null);
@@ -412,38 +451,15 @@ export function DashboardClient({
   const iconColor   = isEvening ? "text-teal-300" : isAfternoon ? "text-orange-300" : "text-amber-300";
   const filterLabel = scope === "DOCTOR" ? "All Hospitals" : "All Doctors";
 
-  return (
-    <div className="fade-in space-y-5">
+  const moduleTabs: { key: ModuleTab; count: number }[] = [
+    { key: "opd", count: totalQueue },
+    ...(ipdRows ? [{ key: "ipd" as const, count: ipdRows.length }] : []),
+    ...(otRows ? [{ key: "ot" as const, count: (({ inOt, aborted, due }) => inOt.length + aborted.length + due.length)(otToday(otRows)) }] : []),
+  ];
+  const activeTab: ModuleTab = moduleTabs.find((t) => t.key === pickedTab)?.key ?? "opd";
 
-      {/* ── Greeting Banner ──────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--color-primary-900)] via-[var(--color-primary-700)] to-[var(--color-primary-500)] p-5 sm:p-6 text-white shadow-lg">
-        <div className="pointer-events-none absolute -top-10 -right-10 h-48 w-48 rounded-full bg-white/5" />
-        <div className="pointer-events-none absolute -bottom-12 -right-20 h-64 w-64 rounded-full bg-white/5" />
-        <div className="pointer-events-none absolute top-4 right-32 h-16 w-16 rounded-full bg-white/5" />
-
-        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <GreetIcon size={17} className={iconColor} />
-              <span className="text-label sm:text-sm font-medium text-white/70 tracking-wide">{greeting}</span>
-            </div>
-            <h1 className="text-lg sm:text-3xl font-bold tracking-tight text-white">{bannerTitle}</h1>
-            {bannerSubtitle && <p className="mt-0.5 text-label sm:text-sm text-white/70">{bannerSubtitle}</p>}
-            <p className="mt-1 text-label sm:text-sm text-white/60">{todayLabel}</p>
-          </div>
-          <div className="flex items-center gap-2 flex-nowrap">
-            {can("opd.walkin.create") && (
-              <Link
-                href={newEncounterHref}
-                className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 bg-white text-[var(--color-primary-800)] text-label sm:text-sm font-semibold px-4 py-2 rounded-xl hover:bg-white/90 transition-colors shadow-sm"
-              >
-                <Plus size={15} /> {newEncounterLabel}
-              </Link>
-            )}
-          </div>
-        </div>
-      </div>
-
+  const opdContent = (
+    <>
       {/* ── Today's Queue ──────────────────────────────────────────────────
           Whole section is omitted without opd.view — an empty queue heading
           would read as "no patients today" rather than "not yours to see". */}
@@ -570,6 +586,48 @@ export function DashboardClient({
         )}
       </div>
       )}
+    </>
+  );
+
+  return (
+    <div className="fade-in space-y-5">
+
+      {/* ── Greeting Banner ──────────────────────────────────────────────── */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--color-primary-900)] via-[var(--color-primary-700)] to-[var(--color-primary-500)] p-5 sm:p-6 text-white shadow-lg">
+        <div className="pointer-events-none absolute -top-10 -right-10 h-48 w-48 rounded-full bg-white/5" />
+        <div className="pointer-events-none absolute -bottom-12 -right-20 h-64 w-64 rounded-full bg-white/5" />
+        <div className="pointer-events-none absolute top-4 right-32 h-16 w-16 rounded-full bg-white/5" />
+
+        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <GreetIcon size={17} className={iconColor} />
+              <span className="text-label sm:text-sm font-medium text-white/70 tracking-wide">{greeting}</span>
+            </div>
+            <h1 className="text-lg sm:text-3xl font-bold tracking-tight text-white">{bannerTitle}</h1>
+            {bannerSubtitle && <p className="mt-0.5 text-label sm:text-sm text-white/70">{bannerSubtitle}</p>}
+            <p className="mt-1 text-label sm:text-sm text-white/60">{todayLabel}</p>
+          </div>
+          <div className="flex items-center gap-2 flex-nowrap">
+            {can("opd.walkin.create") && (
+              <Link
+                href={newEncounterHref}
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 bg-white text-[var(--color-primary-800)] text-label sm:text-sm font-semibold px-4 py-2 rounded-xl hover:bg-white/90 transition-colors shadow-sm"
+              >
+                <Plus size={15} /> {newEncounterLabel}
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {moduleTabs.length > 1 ? (
+        <ModuleTabs tabs={moduleTabs} active={activeTab} onSelect={setPickedTab}>
+          {activeTab === "ipd" ? <IpdQueue rows={ipdRows ?? []} canViewPatient={can("patients.view")} />
+            : activeTab === "ot" ? <OtQueue rows={otRows ?? []} canIpd={can("ipd.view")} canViewPatient={can("patients.view")} />
+            : opdContent}
+        </ModuleTabs>
+      ) : opdContent}
 
     </div>
   );

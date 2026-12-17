@@ -15,6 +15,7 @@ import { isAppointmentSessionClosed, isAppointmentSessionOver } from "@/lib/sess
 import { PRESCRIBABLE_REFRACTION_METHOD } from "@/lib/constants";
 import { admissionTypeText } from "@/lib/ipd";
 import { getCounsellingActivity } from "@/lib/counselling-activity";
+import { withDoctorTitles } from "@/lib/doctor-titles";
 import { surgeryLine } from "@/lib/counselling";
 
 // ── Undo Dispense ────────────────────────────────────────────────────────────
@@ -172,6 +173,8 @@ export type TimelineEvent = {
     billSummary?: string;
     // COUNSELLING
     surgery?: string;
+    /** The surgery in parts, for its chip (Counselling and IPD). */
+    surgeryParts?: { eye: string | null; surgery: string | null; anaesthesia: string | null };
     counsellingNote?: string | null;
     counsellingBy?: string | null;
     // IPD
@@ -334,7 +337,7 @@ export async function getPatientTimeline(patientId: string): Promise<TimelineEve
         title:       a.title.charAt(0).toUpperCase() + a.title.slice(1),
         hospitalName: v.hospital?.name ?? null,
         searchText:  [a.title, a.detail, surgery, a.by, v.hospital?.name].filter(Boolean).join(" ").toLowerCase(),
-        detail:      { surgery, counsellingNote: a.detail ?? null, counsellingBy: a.by ?? null },
+        detail:      { surgery, surgeryParts: { eye: v.advisedSurgeryEye, surgery: v.advisedSurgeryName, anaesthesia: v.advisedSurgeryAnaesthesia }, counsellingNote: a.detail ?? null, counsellingBy: a.by ?? null },
       });
     });
   }
@@ -351,7 +354,9 @@ export async function getPatientTimeline(patientId: string): Promise<TimelineEve
       ["Back to ward (post-op)", a.returnedFromOtAt, null],
       ["Discharged", a.dischargedAt, a.dischargedBy],
     ];
-    steps.forEach(([title, at, by], i) => {
+    const who = await withDoctorTitles(v.id, steps.map(([, , by]) => ({ by })));
+    steps.forEach(([title, at], i) => {
+      const by = who[i].by;
       if (!at) return;
       events.push({
         id:          `ipd-${a.id}-${i}`,
@@ -360,7 +365,10 @@ export async function getPatientTimeline(patientId: string): Promise<TimelineEve
         title,
         hospitalName: v.hospital?.name ?? null,
         searchText:  [title, admission, where, by, v.hospital?.name].filter(Boolean).join(" ").toLowerCase(),
-        detail:      { admission: where ? `${admission} · ${where}` : admission, ipdBy: by },
+        detail:      {
+          admission: [admissionTypeText(a.admissionType, a.admissionTypeOther), where].filter(Boolean).join(" · "),
+          surgeryParts: { eye: a.laterality, surgery: a.surgery, anaesthesia: a.anaesthesia }, ipdBy: by,
+        },
       });
     });
   }

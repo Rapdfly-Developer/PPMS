@@ -1,5 +1,6 @@
 "use client";
 
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { toDateDay } from "@/lib/ist";
 import { useState, useEffect, useRef, Component, Fragment, type ReactNode } from "react";
 import { Sparkles, Loader2, Activity, AlertCircle, FileText, Pill, FlaskConical, ClipboardList, CalendarClock, Microscope, Stethoscope, BookOpen, CalendarCheck, RefreshCw } from "lucide-react";
@@ -332,7 +333,8 @@ export function VisitSummaryTabBody({
     );
   }
   return (
-    <div className="animate-fade-in">
+    // A host's own AI content carries its own buttons, so it marks its summary text itself
+    <div className={`animate-fade-in ${tab === "ai" && aiContent ? "" : "summary-text"}`}>
       {tab === "short" && (shortContent ?? <ShortContent complaint={complaint} diagnoses={diagList} emrData={shortEmrData} />)}
       {tab === "long" && <LongContentBoundary><LongContent data={emrData} complaint={complaint} diagnoses={diagList} emptyNote={emptyNote} /></LongContentBoundary>}
       {tab === "ai" && (aiContent ?? <AIContent text={aiText} error={aiError} source={aiSource} notice={aiNotice} />)}
@@ -1543,9 +1545,7 @@ function LongContent({
           </span>
           <div className="flex-1 min-w-0">
             <span className="text-caption font-semibold text-[var(--color-ink-800)]">
-              {data.advisedSurgeryEye && <span className="font-bold text-[var(--color-primary-700)] mr-1.5">{data.advisedSurgeryEye}</span>}
-              {data.advisedSurgeryName}
-              {data.advisedSurgeryAnaesthesia && <span className="font-normal text-[var(--color-ink-500)]"> · Under {data.advisedSurgeryAnaesthesia}</span>}
+              <SurgeryChip eye={data.advisedSurgeryEye} surgery={data.advisedSurgeryName} anaesthesia={data.advisedSurgeryAnaesthesia} />
               {data.advisedSurgeryDate && (
                 <span className="font-normal text-[var(--color-ink-500)]"> · Tentative date: {new Date(data.advisedSurgeryDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span>
               )}

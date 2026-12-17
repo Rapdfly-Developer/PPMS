@@ -1,10 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { Clock, AlertTriangle } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Clock, AlertTriangle, Lock } from "lucide-react";
+import { stoppedByPage } from "@/lib/leave-check";
+import { freezeOtNotes } from "@/app/(app)/ot/actions";
+import type { OtNotesReminder } from "@/lib/ot-notes-reminder";
 import {
-  getSessionPrompt, markSessionIncomplete, extendSession, acknowledgeSessionNotices,
+  getSessionPrompt, markSessionIncomplete, extendSession, acknowledgeSessionNotices, dismissOtNotesReminders,
   type SessionPrompt, type SessionNotice,
 } from "@/app/(app)/session-end/actions";
 
@@ -21,12 +24,15 @@ function fmt12(hhmm: string) {
  * Doctor-only. 5 minutes before a session ends with patients still in the queue (or in
  * Partial Dispense), asks the doctor to mark them incomplete or extend by 30 minutes.
  * Also shows "X patients were pushed as incomplete visits" after an automatic close.
- * Neither pop-up can be dismissed without answering.
+ * A day after an operation whose OT notes are not frozen, asks whether to freeze them.
+ * No pop-up can be dismissed without answering.
  */
 export function SessionEndPrompt() {
   const router = useRouter();
   const [prompt, setPrompt]   = useState<SessionPrompt | null>(null);
   const [notices, setNotices] = useState<SessionNotice[]>([]);
+  const [otNotes, setOtNotes] = useState<OtNotesReminder[]>([]);
+  const pathname = usePathname();
   const [error, setError]     = useState<string | null>(null);
   const [pending, start]      = useTransition();
 
@@ -35,6 +41,7 @@ export function SessionEndPrompt() {
       const r = await getSessionPrompt();
       setPrompt(r.prompt);
       setNotices(r.notices);
+      setOtNotes(r.otNotes);
     } catch {
       /* not a doctor, signed out or offline — try again next tick */
     }
@@ -73,7 +80,31 @@ export function SessionEndPrompt() {
     router.refresh();
   });
 
-  if (!prompt && notices.length === 0) return null;
+  // Not over the OT file the doctor already has open
+  const unfrozen = otNotes.filter((n) => !pathname.startsWith(`/ot/${n.admissionId}`));
+  const drop = (ids: string[]) => setOtNotes((l) => l.filter((n) => !ids.includes(n.id)));
+  const onFreeze = (n: OtNotesReminder) => start(async () => {
+    setError(null);
+    const r = await freezeOtNotes(n.admissionId);
+    if (r.error) { setError(r.error); return; }
+    drop([n.id]);
+    router.refresh();
+  });
+  const onOpenNotes = (n: OtNotesReminder) => {
+    const href = `/ot/${n.admissionId}`;
+    drop([n.id]);
+    // A page with unsaved edits asks first; the reminder then waits in Notifications
+    if (!stoppedByPage(href)) router.push(href);
+    void dismissOtNotesReminders([n.id]).catch(() => {});
+  };
+  const onNotNow = () => start(async () => {
+    const ids = unfrozen.map((n) => n.id);
+    setError(null);
+    await dismissOtNotesReminders(ids);
+    drop(ids);
+  });
+
+  if (!prompt && notices.length === 0 && unfrozen.length === 0) return null;
 
   return (
     <div
@@ -130,6 +161,33 @@ export function SessionEndPrompt() {
                   : "Extend by 30 min"}
               </button>
             </div>
+          </>
+        ) : notices.length === 0 ? (
+          <>
+            <div className="flex items-center gap-2 mb-3">
+              <span className="size-9 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <Lock size={17} />
+              </span>
+              <p className="text-sm font-bold text-[var(--color-ink-900)]">OT notes not frozen</p>
+            </div>
+            <ul className="mb-4 max-h-[50vh] space-y-2 overflow-y-auto">
+              {unfrozen.map((n) => (
+                <li key={n.id} className="rounded-xl bg-[var(--color-surface-sunken)] px-3 py-2.5">
+                  <p className="text-sm text-[var(--color-ink-700)]">{n.message}{!n.saved && " Nobody has completed them yet, so open them first."}</p>
+                  <div className="mt-2 flex gap-2">
+                    {n.saved && (
+                      <button type="button" disabled={pending} onClick={() => onFreeze(n)}
+                        className="px-3 py-1.5 rounded-lg bg-[var(--color-primary-600)] text-xs font-semibold text-white hover:bg-[var(--color-primary-700)] disabled:opacity-60 transition-colors">Yes, freeze</button>
+                    )}
+                    <button type="button" disabled={pending} onClick={() => onOpenNotes(n)}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-white text-xs font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-primary-50)] disabled:opacity-60 transition-colors">Open OT notes</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {error && <p className="mb-3 text-caption text-red-600">{error}</p>}
+            <button type="button" disabled={pending} onClick={onNotNow}
+              className="w-full px-4 py-2.5 rounded-xl border border-[var(--color-border)] bg-white text-sm font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-surface-sunken)] disabled:opacity-60 transition-colors">Not now</button>
           </>
         ) : (
           <>

@@ -1,5 +1,6 @@
 "use client";
 
+import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { useState, useTransition, useRef, useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { FileText, Building2, Stethoscope, Calendar, Loader2, Paperclip, Camera, Printer, Download, CheckCircle2, Activity, FlaskConical, Pill, ClipboardList, CalendarClock, Scissors, BookOpen, AlertCircle, Eye } from "lucide-react";
@@ -38,7 +39,7 @@ function Section({ title, icon, badge, accent, children }: {
   );
 }
 
-function Row({ label, value, valueClassName = "text-[var(--color-ink-800)]" }: { label: string; value?: string | null; valueClassName?: string }) {
+function Row({ label, value, valueClassName = "text-[var(--color-ink-800)]" }: { label: string; value?: React.ReactNode; valueClassName?: string }) {
   if (!value) return null;
   return (
     <div className="grid grid-cols-[140px_1fr] gap-2 text-sm py-1">
@@ -394,7 +395,7 @@ function EmrContent({ visit, udid, localResults, onAttach, viewOnly = false }: {
           {visit.surgeryAdvised && (
             <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
               <p className="text-caption font-bold uppercase tracking-widest text-amber-700 mb-1">Surgical Counselling</p>
-              {visit.advisedSurgeryName && <Row label="Procedure" value={`${visit.advisedSurgeryEye ? `[${visit.advisedSurgeryEye}] ` : ""}${visit.advisedSurgeryName}`} />}
+              {visit.advisedSurgeryName && <Row label="Procedure" value={<SurgeryChip eye={visit.advisedSurgeryEye} surgery={visit.advisedSurgeryName} />} />}
               {visit.advisedSurgeryAnaesthesia && <Row label="Anaesthesia" value={visit.advisedSurgeryAnaesthesia} />}
               {visit.advisedSurgeryDate && <Row label="Tentative Date" value={format(new Date(visit.advisedSurgeryDate), "dd MMM yyyy")} />}
               {visit.advisedSurgeryNotes && <Row label="Notes" value={visit.advisedSurgeryNotes} />}

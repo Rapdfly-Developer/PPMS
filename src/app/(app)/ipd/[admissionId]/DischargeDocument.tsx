@@ -47,18 +47,18 @@ const PLAIN_CSS = `
 .dc-plain svg, .dc-plain .animate-spin { display: none !important; }
 .dc-plain [class*="rounded-full"] { border-width: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
 .dc-plain [class*="p-3"], .dc-plain [class*="px-3"], .dc-plain [class*="ml-5"] { padding-left: 0 !important; padding-right: 0 !important; margin-left: 0 !important; }
-.dc-plain { font-size: 12px; line-height: 1.55; }
-.dc-plain [class*="text-caption"], .dc-plain [class*="text-label"], .dc-plain [class*="text-sm"] { font-size: 12px !important; }
-.dc-plain [class*="uppercase"] { font-size: 9.5px !important; letter-spacing: 0.1em; font-weight: 700; }
+.dc-plain { font-size: 14px; line-height: 1.55; }
+.dc-plain [class*="text-caption"], .dc-plain [class*="text-label"], .dc-plain [class*="text-sm"] { font-size: 14px !important; }
+.dc-plain [class*="uppercase"] { font-size: 11.5px !important; letter-spacing: 0.1em; font-weight: 700; }
 `;
 
 /** Section: full-width ruled heading, content below. */
 function Row({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="mt-[18px] break-inside-avoid">
-      <h3 className={`pb-[3px] text-[10.5px] font-bold uppercase tracking-[0.12em] border-b-[1.5px] ${exact}`}
+      <h3 className={`pb-[3px] text-[12.5px] font-bold uppercase tracking-[0.12em] border-b-[1.5px] ${exact}`}
         style={{ color: ACCENT, borderColor: ACCENT }}>{title}</h3>
-      <div className="pt-2 text-[12px] leading-[1.55] min-w-0">{children}</div>
+      <div className="pt-2 text-[14px] leading-[1.55] min-w-0">{children}</div>
     </section>
   );
 }
@@ -78,7 +78,7 @@ function Course({ v }: { v: string }) {
       {lines(v).map((l, i) => {
         const m = l.match(/^([A-Za-z]{3},? \d{1,2} [A-Za-z]{3} \d{4}):\s*(.*)$/);
         return m ? (
-          <div key={i} className="flex gap-3"><span className="w-[27mm] shrink-0 font-semibold">{m[1]}</span><span className="min-w-0">{m[2]}</span></div>
+          <div key={i} className="flex gap-3"><span className="w-[31mm] shrink-0 font-semibold">{m[1]}</span><span className="min-w-0">{m[2]}</span></div>
         ) : <p key={i}>{l}</p>;
       })}
     </div>
@@ -89,19 +89,19 @@ function Bullets({ v }: { v: string }) {
   return (
     <ul className="space-y-1">
       {lines(v).map((l, i) => (
-        <li key={i} className="flex gap-2"><span className={`mt-[7px] h-1 w-1 shrink-0 rounded-full ${exact}`} style={{ background: TEXT }} /><span>{l}</span></li>
+        <li key={i} className="flex gap-2"><span className={`mt-[9px] h-1 w-1 shrink-0 rounded-full ${exact}`} style={{ background: TEXT }} /><span>{l}</span></li>
       ))}
     </ul>
   );
 }
 
-const thCls = `border-y px-2.5 py-[5px] text-left text-[9.5px] font-bold uppercase tracking-wider ${exact}`;
+const thCls = `border-y px-2.5 py-[5px] text-left text-[11.5px] font-bold uppercase tracking-wider ${exact}`;
 const tdCls = "border-b px-2.5 py-[5px] align-top";
 
 /** Ruled table with a shaded header row. */
 function Grid({ head, rows, widths }: { head: string[]; rows: React.ReactNode[][]; widths: string[] }) {
   return (
-    <table className="w-full border-collapse text-[12px]">
+    <table className="w-full border-collapse text-[14px]">
       <colgroup>{widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
       <thead>
         <tr>{head.map((x, i) => <th key={i} className={thCls} style={{ borderColor: RULE, background: SHADE }}>{x}</th>)}</tr>
@@ -131,7 +131,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
   ] as [string, string, string][]).filter(([, re, le]) => has(re, le));
 
   const tag = (text: string, color: string) => (
-    <span className={`inline-block rounded border-[1.5px] bg-white px-2 py-[1px] text-[9px] font-bold ${exact}`} style={{ borderColor: color, color }}>{text}</span>
+    <span className={`inline-block rounded border-[1.5px] bg-white px-2 py-[1px] text-[11px] font-bold ${exact}`} style={{ borderColor: color, color }}>{text}</span>
   );
   const badge = h.signed ? tag("SIGNED · OTP VERIFIED", ACCENT) : null;
 
@@ -143,7 +143,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
   ] as ([string, ReactNode] | null)[]).filter((x): x is [string, ReactNode] => !!x);
 
   const footer = (
-    <div className="mt-3 flex items-center justify-between gap-4 border-t pt-1.5 text-[9.5px] font-medium" style={{ borderColor: RULE }}>
+    <div className="mt-3 flex items-center justify-between gap-4 border-t pt-1.5 text-[11.5px] font-medium" style={{ borderColor: RULE }}>
       <span>{h.patient.name} · {h.patient.id}{h.fileNo ? ` · ${/^ip/i.test(h.fileNo) ? h.fileNo : `IP ${h.fileNo}`}` : ""}</span>
       {h.contact && <span className={`rounded px-2 py-0.5 font-bold text-white ${exact}`} style={{ background: ACCENT }}>Emergency: {h.contact}</span>}
       <span>Please bring this summary to every follow-up visit</span>
@@ -159,6 +159,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
         <tbody><tr><td className="p-0 align-top">
 
           <IpdPrintHeader
+            plus={2}
             hospital={{ name: h.hospital, logoUrl: h.logoUrl, address: h.address, contact: h.contact, email: h.email ?? null }}
             doctor={consultant}
             specialty={h.specialty ?? null}
@@ -180,15 +181,15 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
           {/* At a glance */}
           <div className={`border-l-[3px] break-inside-avoid ${exact}`} style={{ borderColor: ACCENT, background: TINT }}>
             <div className="px-3.5 pt-2.5 pb-1.5">
-              <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ACCENT }}>Diagnosis</p>
+              <p className="text-[11.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ACCENT }}>Diagnosis</p>
               {diagnoses.length
-                ? diagnoses.map((d, i) => <p key={i} className="text-[12.5px] font-bold leading-snug">{d}</p>)
-                : <p className="text-[12px]">-</p>}
+                ? diagnoses.map((d, i) => <p key={i} className="text-[14.5px] font-bold leading-snug">{d}</p>)
+                : <p className="text-[14px]">-</p>}
             </div>
-            <div className="mt-1 grid grid-cols-2 gap-6 px-3.5 pb-2.5 text-[11.5px]">
+            <div className="mt-1 grid grid-cols-2 gap-6 px-3.5 pb-2.5 text-[13.5px]">
               {glance.map(([k, v]) => (
                 <div key={k} className="min-w-0">
-                  <p className="text-[9px] font-bold uppercase tracking-wider">{k}</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wider">{k}</p>
                   <p className="font-semibold leading-snug">{v || "-"}</p>
                 </div>
               ))}
@@ -254,7 +255,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
               {has(s.condition.general) && <p className="mb-1.5"><Label>General condition: </Label>{s.condition.general}</p>}
               {h.lastNote && (
                 <>
-                  <p className="mb-1 text-[10.5px] font-semibold">Last doctor&apos;s note, {dayTime(h.lastNote.at)}{h.lastNote.by ? `, ${h.lastNote.by}` : ""}</p>
+                  <p className="mb-1 text-[12.5px] font-semibold">Last doctor&apos;s note, {dayTime(h.lastNote.at)}{h.lastNote.by ? `, ${h.lastNote.by}` : ""}</p>
                   <div className="dc-plain"><NoteSummaryFixed copy={h.lastNote.copy} mode={saved.conditionSummary ?? "summary"} /></div>
                 </>
               )}
@@ -266,9 +267,9 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
               <Grid head={["#", "Eye", "Route", "Medicine", "Dose", "How often", "For"]} widths={["4%", "7%", "10%", "31%", "12%", "19%", "17%"]}
                 rows={s.meds.map((m, i) => [
                   i + 1, <span key="e" className="font-semibold">{m.eye}</span>, m.route ?? "",
-                  <span key="n"><span className="font-semibold">{m.name}</span>{m.instructions && <span className="block text-[10px] font-medium italic">{m.instructions}</span>}</span>,
+                  <span key="n"><span className="font-semibold">{m.name}</span>{m.instructions && <span className="block text-[12px] font-medium italic">{m.instructions}</span>}</span>,
                   m.dose, m.frequency,
-                  <span key="d">{m.duration}{durationEnd(m.duration, s.dischargeDate) && <span className="block text-[10px] font-medium">{durationEnd(m.duration, s.dischargeDate)}</span>}</span>,
+                  <span key="d">{m.duration}{durationEnd(m.duration, s.dischargeDate) && <span className="block text-[12px] font-medium">{durationEnd(m.duration, s.dischargeDate)}</span>}</span>,
                 ])} />
             )}
           </Row>}
@@ -281,30 +282,30 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
             <div className={`mt-2.5 grid gap-3 break-inside-avoid ${has(s.warning) && s.followUpDate ? "grid-cols-[1fr_auto]" : "grid-cols-1"}`}>
               {has(s.warning) ? (
                 <div className={`border-[1.5px] px-2.5 py-1.5 ${exact}`} style={{ borderColor: ALERT }}>
-                  <p className="mb-0.5 text-[9.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ALERT }}>Come back immediately if</p>
-                  <ul className="space-y-0.5 text-[11px] leading-[1.45]">
+                  <p className="mb-0.5 text-[11.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ALERT }}>Come back immediately if</p>
+                  <ul className="space-y-0.5 text-[13px] leading-[1.45]">
                     {lines(s.warning).filter((l) => !/^return to the hospital/i.test(l)).map((l, i) => <li key={i}>• {l}</li>)}
                   </ul>
                 </div>
               ) : null}
               {s.followUpDate && (
                 <div className={`self-start justify-self-end px-4 py-1.5 text-center ${exact}`} style={{ background: ACCENT }}>
-                  <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-white">Next review</p>
-                  <p className="text-[14px] font-bold leading-tight text-white">{day(s.followUpDate)}</p>
-                  {s.followUpNote && <p className="text-[10px] text-white">{s.followUpNote}</p>}
+                  <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-white">Next review</p>
+                  <p className="text-[16px] font-bold leading-tight text-white">{day(s.followUpDate)}</p>
+                  {s.followUpNote && <p className="text-[12px] text-white">{s.followUpNote}</p>}
                 </div>
               )}
             </div>
           )}
 
           {/* Signatures */}
-          <div className="mt-6 grid grid-cols-2 gap-12 break-inside-avoid text-[11px]">
+          <div className="mt-6 grid grid-cols-2 gap-12 break-inside-avoid text-[13px]">
             <div>
               <div className="h-8" />
               <div className="border-t pt-1" style={{ borderColor: RULE }}>
                 <p className="font-bold">{dr(h.signed?.by ?? consultant)}</p>
                 <p>{[h.qualifications, h.regNo && `Reg. ${h.regNo}`].filter(Boolean).join(" · ") || "Treating consultant"}</p>
-                {h.signed && <p className="mt-0.5 text-[10px] font-semibold" style={{ color: ACCENT }}>Signed electronically, verified by OTP · {dateTime(h.signed.at)}</p>}
+                {h.signed && <p className="mt-0.5 text-[12px] font-semibold" style={{ color: ACCENT }}>Signed electronically, verified by OTP · {dateTime(h.signed.at)}</p>}
               </div>
             </div>
             <div>

@@ -1,15 +1,19 @@
 "use server";
 
-import { emrMedsToOrders, type DrugOrder } from "@/lib/ipd-forms";
+import { emrMedsToOrders, isV2, mergeEducationPart, type DrugOrder, type EducationData } from "@/lib/ipd-forms";
+import { drugChanges } from "@/lib/treatment-log";
 import { prisma } from "@/lib/prisma";
+import { codeForTestSite } from "@/lib/test-site";
 import { buildEmrCopy, isEmrCopy, noteText, withMeds, type EmrCopy } from "@/lib/ipd-emr-copy";
 import { requireAnyPermission, userCan } from "@/lib/rbac";
 import { visitRecordScope } from "@/lib/patient-access";
 import { revalidatePath } from "next/cache";
+import { EYE_NEEDED, isSurgeryEye } from "@/lib/surgery-eye";
 import { writeAudit } from "@/lib/audit";
-import { istDayRange, istTodayStr } from "@/lib/ist";
+import { istDayRange, istEndOfNextDay, istTodayStr } from "@/lib/ist";
 import { sendMail } from "@/lib/mailer";
-import { counsellingSheetFor } from "@/lib/ipd-server";
+import { consentsOf, counsellingSheetFor } from "@/lib/ipd-server";
+import { unsignedConsents, unsignedText } from "@/lib/consent-lock-state";
 import { getOwnerDoctorId } from "@/lib/role-permissions";
 import { allergyFromLine, allergyLine, latestDrugAllergy, saveDrugAllergy, syncConsentsToCounselling, syncImplantToCounselling } from "@/lib/care-sync";
 import { parseExtraResults } from "@/lib/investigation-extra-results";
@@ -19,6 +23,10 @@ import {
   ALWAYS_TABS, FREEZABLE_KEYS, TAB_COLOURS, TAB_COLOUR_CATEGORY, IPD_FORMS, attachOpen, canDischargeNow, canGoToOt, formEditable, isCustomKey, isDischargeData, logsOpen, requiredKeys, tabChoices,
   type LogEntry, WARD_TYPE_LABEL,
 } from "@/lib/ipd";
+import { drName } from "@/lib/doctor-name";
+import { operatedAt } from "@/lib/ot";
+import { verifyAgainInOt } from "@/lib/surgery-lock";
+import { otVerified } from "@/lib/ot";
 
 type Result = { error?: string };
 
@@ -35,11 +43,12 @@ async function loadAdmission(admissionId: string, ...permissions: string[]) {
   return { user, scope, admission };
 }
 
-/** Has this form been verified (frozen) in OT? */
-async function verifiedInOt(admissionId: string, key: string): Promise<boolean> {
+/** Is this form frozen in OT? Patient Education and the Diet Chart are frozen apart; the ward can still add Nurse Notes. */
+async function verifiedInOt(admissionId: string, key: string, forms: { key: string; frozen: boolean }[], part?: "education" | "diet"): Promise<boolean> {
+  if (key === "nurse") return false;
   const c = await prisma.otCase.findUnique({ where: { admissionId }, select: { verified: true } });
-  if (!c?.verified) return false;
-  try { return !!(JSON.parse(c.verified) as Record<string, unknown>)[key]; } catch { return false; }
+  const frozen = otVerified(c?.verified, forms);
+  return (key === "education" ? (part ? [part] : ["education", "diet"]) : [key]).some((k) => !!frozen[k]);
 }
 
 function refresh(admissionId: string, udid?: string | null) {
@@ -50,6 +59,11 @@ function refresh(admissionId: string, udid?: string | null) {
 
 function audit(userId: string, userName: string, admissionId: string, action: string, value: unknown) {
   return writeAudit(userId, "IpdAdmission", admissionId, action, value, { moduleName: "IPD", userName });
+}
+
+/** Entries and saves inside the file's forms: for the users' log only (the file shows these from the forms themselves). */
+function formLog(user: { id: string; name: string }, admissionId: string, action: string, value: unknown) {
+  return writeAudit(user.id, "IpdForm", admissionId, action, value, { moduleName: "IPD", userName: user.name });
 }
 
 const titleOf = (key: string, forms: { key: string; title: string }[]) =>
@@ -86,23 +100,29 @@ export async function updateAdmissionDetails(admissionId: string, data: {
 /**
  * Edit the surgery details (surgery, eye, implant, anaesthesia) from the OT notes. They are the file's own
  * details, so they change on the admission, the Counselling record and the advised surgery on the visit.
+ * In OT a change asks for every form to be verified again; once the operation begins they are locked.
  */
 export async function updateSurgeryDetails(admissionId: string, data: { surgery: string; laterality: string; implant: string; anaesthesia: string }): Promise<Result> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ot.notes");
   if (admission.status === "DISCHARGED") return { error: "The patient is discharged; the file is read-only." };
+  const ot = await prisma.otCase.findUnique({ where: { admissionId }, select: { begunAt: true, abortedAt: true } });
+  if (ot?.begunAt && !ot.abortedAt) return { error: "The operation has begun, so the surgery details are locked." };
   const surgery = (data.surgery ?? "").trim().slice(0, 200);
   const laterality = (data.laterality ?? "").trim();
   const implant = (data.implant ?? "").trim().slice(0, 200);
   const anaesthesia = (data.anaesthesia ?? "").trim().slice(0, 100);
   if (!surgery) return { error: "Enter the surgery." };
-  if (laterality && !["RE", "LE", "OU"].includes(laterality)) return { error: "Invalid eye." };
+  if (!isSurgeryEye(laterality)) return { error: EYE_NEEDED };
+  if (surgery === (admission.surgery ?? "") && laterality === (admission.laterality ?? "") && implant === (admission.implant ?? "") && anaesthesia === (admission.anaesthesia ?? "")) return {};
   await prisma.ipdAdmission.update({ where: { id: admissionId }, data: { surgery, laterality: laterality || null, implant: implant || null, anaesthesia: anaesthesia || null } });
+  await verifyAgainInOt([admissionId]);
   if (admission.counsellingVisitId) {
     await prisma.counsellingRecord.updateMany({ where: { visitId: admission.counsellingVisitId }, data: { procedure: surgery, laterality: laterality || null, implant: implant || null, anaesthesia: anaesthesia || null } });
   }
   const visitIds = [...new Set([admission.visitId, admission.counsellingVisitId].filter((x): x is string => !!x))];
   await prisma.visit.updateMany({ where: { id: { in: visitIds }, surgeryAdvised: true }, data: { advisedSurgeryName: surgery, advisedSurgeryEye: laterality || null, advisedSurgeryImplant: implant || null, advisedSurgeryAnaesthesia: anaesthesia || null } });
   await audit(user.id, user.name, admissionId, "SURGERY_DETAILS_CHANGED", { surgery, laterality, implant, anaesthesia });
+  revalidatePath("/ot", "layout");
   refresh(admissionId, admission.visit.patient.udid);
   return {};
 }
@@ -135,9 +155,10 @@ export async function changeAdmissionType(admissionId: string, type: string, oth
   const sd = type === "PRE_OP" && details ? {
     surgery: (details.surgery ?? "").trim().slice(0, 200), laterality: ["RE", "LE", "OU"].includes(details.laterality) ? details.laterality : "",
     anaesthesia: (details.anaesthesia ?? "").trim().slice(0, 100), implant: (details.implant ?? "").trim().slice(0, 200),
-    date: /^d{4}-d{2}-d{2}$/.test(details.date ?? "") ? details.date : "",
+    date: /^\d{4}-\d{2}-\d{2}$/.test(details.date ?? "") ? details.date : "",
   } : null;
   if (type === "PRE_OP" && admission.admissionType !== "PRE_OP" && !sd?.surgery) return { error: "Enter the surgery." };
+  if (sd?.surgery && !sd.laterality) return { error: EYE_NEEDED };
 
   // Surgery details already imported stay; switching to Pre-op imports the
   // counselling sheet if there is one and nothing was imported yet.
@@ -177,14 +198,16 @@ export async function changeAdmissionType(admissionId: string, type: string, oth
 
 /* ── Forms ─────────────────────────────────────────────────────────────── */
 
-export async function saveForm(admissionId: string, key: string, data: unknown): Promise<Result> {
+/** `part`: only this tab's entries of the education form are changed (Patient Education or the Diet Chart). */
+export async function saveForm(admissionId: string, key: string, data: unknown, part?: "education" | "diet"): Promise<Result> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ipd.discharge", "ot.notes");
-  // OT notes permission alone: the forms can be changed while the file is in OT
-  if (!userCan(user, "ipd.edit") && !userCan(user, "ipd.discharge") && admission.status !== "IN_OT") {
+  // OT notes permission alone: the forms can be changed while the file is in OT. Discharge alone: only its summary
+  const mayFill = userCan(user, "ipd.edit") || (key === "discharge" && userCan(user, "ipd.discharge")) || (admission.status === "IN_OT" && userCan(user, "ot.notes"));
+  if (!mayFill) {
     return { error: "You do not have permission to change this form." };
   }
   // In OT, a form verified there is frozen until it is unfrozen
-  if (admission.status === "IN_OT" && await verifiedInOt(admissionId, key)) return { error: "This form is verified and frozen in OT. Unfreeze it first." };
+  if (admission.status === "IN_OT" && await verifiedInOt(admissionId, key, admission.forms, part)) return { error: "This form is frozen. Unfreeze it first." };
   if (!knownKey(key, admission.forms)) return { error: "Unknown form." };
   const row = admission.forms.find((f) => f.key === key);
   // The discharge summary is reviewed and edited during discharge, even if frozen earlier
@@ -198,6 +221,11 @@ export async function saveForm(admissionId: string, key: string, data: unknown):
   }
   // Signed (locked) consents stay as stored until unlocked with a password
   if (key === "consents") data = keepLockedConsents(await storedConsents(admission, row?.data ?? null), data);
+  if (key === "education" && (part === "education" || part === "diet") && row && isV2(data)) {
+    let stored: unknown = null;
+    try { stored = JSON.parse(row.data); } catch { /* unreadable: overwrite */ }
+    if (isV2(stored)) data = mergeEducationPart(stored as EducationData, data as EducationData, part);
+  }
   const json = JSON.stringify(data ?? {});
   if (json.length > 200_000) return { error: "The form is too large." };
   // Running logs are appended through addFormLog only; keep the stored ones
@@ -210,12 +238,23 @@ export async function saveForm(admissionId: string, key: string, data: unknown):
       if (prev?.doseFirst && typeof prev.doseFirst === "object") { incoming.doseFirst = prev.doseFirst; next = JSON.stringify(incoming); }
     } catch { /* stored data unreadable: overwrite */ }
   }
+  // The treatment chart's history says who added, stopped, resumed or changed a medicine, and when
+  if (key === "treatment") {
+    const incoming = JSON.parse(next);
+    let before: DrugOrder[] | null = null;
+    try { const p = row ? JSON.parse(row.data) : null; before = Array.isArray(p?.drugs) ? p.drugs : null; } catch { /* unreadable */ }
+    if (Array.isArray(incoming.drugs)) {
+      const changes = drugChanges(before, incoming.drugs, user.name, new Date().toISOString());
+      if (changes.length) next = JSON.stringify({ ...incoming, log: [...(Array.isArray(incoming.log) ? incoming.log : []), ...changes] });
+    }
+  }
   await prisma.ipdForm.upsert({
     where: { admissionId_key: { admissionId, key } },
     create: { admissionId, key, title: titleOf(key, admission.forms), data: next },
     update: { data: next },
   });
   await syncOut(admission, key, row?.data ?? null, data);
+  if (next !== row?.data) await formLog(user, admissionId, "SAVE", { title: titleOf(key, admission.forms) });
   refresh(admissionId);
   return {};
 }
@@ -230,14 +269,16 @@ async function storedConsents(admission: { counsellingVisitId: string | null }, 
 
 /** Unlock a signed consent: needs the user's own login password; logged. */
 export async function unlockIpdConsent(admissionId: string, consentId: string, password: string): Promise<Result & { unfrozen?: { by: string; at: string } }> {
-  const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ipd.discharge");
+  const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ot.notes");
+  if (!userCan(user, "ipd.edit") && admission.status !== "IN_OT") return { error: "You do not have permission to change this form." };
   if (!(await checkOwnPassword(user.id, password))) return { error: "Wrong password." };
-  return setIpdConsentLock(user, admission, consentId, { by: user.name ?? user.username ?? "User", at: new Date().toISOString() });
+  return setIpdConsentLock(user, admission, consentId, { by: user.role === "DOCTOR" ? drName(user.name) : user.name ?? user.username ?? "User", at: new Date().toISOString() });
 }
 
 /** Lock a signed consent again (no password needed). */
 export async function lockIpdConsent(admissionId: string, consentId: string): Promise<Result & { unfrozen?: { by: string; at: string } }> {
-  const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ipd.discharge");
+  const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ot.notes");
+  if (!userCan(user, "ipd.edit") && admission.status !== "IN_OT") return { error: "You do not have permission to change this form." };
   return setIpdConsentLock(user, admission, consentId, undefined);
 }
 
@@ -407,7 +448,7 @@ export async function freezeForm(admissionId: string, key: string, data?: unknow
   if (!FREEZABLE_KEYS.includes(key)) return { error: "This form is not frozen." };
   if (data !== undefined) {
     // The Diet Chart is part of the education form: its entries are saved there
-    const r = await saveForm(admissionId, key === "diet" ? "education" : key, data);
+    const r = await saveForm(admissionId, key === "diet" ? "education" : key, data, key === "diet" || key === "education" ? key : undefined);
     if (r.error) return r;
   }
   const now = new Date();
@@ -441,6 +482,7 @@ export async function noteDrugStopped(admissionId: string, label: string): Promi
   const t = label.trim().slice(0, 500);
   if (!t) return {};
   await prisma.ipdDoctorNote.create({ data: { admissionId, text: `Medications stopped: ${t}`, byName: user.name } });
+  await formLog(user, admissionId, "DRUG_STOPPED", { detail: t });
   refresh(admissionId);
   return {};
 }
@@ -454,7 +496,7 @@ export async function addFormLog(
 ): Promise<Result> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.edit", "ot.notes");
   if (!userCan(user, "ipd.edit") && admission.status !== "IN_OT") return { error: "You do not have permission to add entries here." };
-  if (admission.status === "IN_OT" && await verifiedInOt(admissionId, key)) return { error: "This form is verified and frozen in OT. Unfreeze it first." };
+  if (admission.status === "IN_OT" && await verifiedInOt(admissionId, key, admission.forms, key === "education" ? "diet" : undefined)) return { error: "This form is frozen. Unfreeze it first." };
   if (!["education", "treatment", "nurse"].includes(key)) return { error: "Entries can't be added to this form." };
   if (!logsOpen(admission.status, key, true)) return { error: "Entries can't be added now." };
   const e = typeof entry === "string" ? { text: entry } : entry;
@@ -479,6 +521,7 @@ export async function addFormLog(
     create: { admissionId, key, title: titleOf(key, admission.forms), data: JSON.stringify(data) },
     update: { data: JSON.stringify(data) },
   });
+  await formLog(user, admissionId, "ENTRY_ADDED", { title: titleOf(key, admission.forms), detail: t.slice(0, 200) });
   refresh(admissionId);
   return {};
 }
@@ -502,7 +545,7 @@ function doseLocked(data: Record<string, unknown>, log: LogEntry[], drugId: unkn
 
 /** Undo a dose tick on the treatment chart (taps toggle), identified by drug, slot and date. */
 export async function removeDoseLog(admissionId: string, drugId: string, slot: string, date: string): Promise<Result> {
-  const { admission } = await loadAdmission(admissionId, "ipd.edit");
+  const { user, admission } = await loadAdmission(admissionId, "ipd.edit");
   if (!logsOpen(admission.status)) return { error: "Entries can't be changed now." };
   const row = admission.forms.find((f) => f.key === "treatment");
   if (!row) return {};
@@ -512,8 +555,14 @@ export async function removeDoseLog(admissionId: string, drugId: string, slot: s
   if (doseLocked(data, log, drugId, date, slot)) return { error: "This dose is locked: it can be changed for 24 hours from its first edit only." };
   const at = log.map((e) => e.kind === "dose" && e.meta?.drugId === drugId && e.meta?.slot === slot && e.meta?.date === date).lastIndexOf(true);
   if (at < 0) return {};
-  data.log = log.filter((_, i) => i !== at);
+  // The tick goes, but the history keeps both: that it was marked given, and who undid it
+  const was = log[at];
+  data.log = [
+    ...log.map((e, i) => (i === at ? { ...e, kind: "drug", meta: { ...e.meta, action: "undone" } } : e)),
+    { at: new Date().toISOString(), by: user.name, text: `Undone: ${was.text}`, kind: "drug", meta: { ...was.meta, action: "undo" } },
+  ];
   await prisma.ipdForm.update({ where: { admissionId_key: { admissionId, key: "treatment" } }, data: { data: JSON.stringify(data) } });
+  await formLog(user, admissionId, "DOSE_UNDONE", { detail: was.text.slice(0, 200) });
   refresh(admissionId);
   return {};
 }
@@ -613,12 +662,15 @@ export interface NoteMedChanges {
  * names the surgery, its date and the surgeon.
  */
 export async function getNoteSeed(admissionId: string, postOpMeds: string[]): Promise<{ copy?: EmrCopy; error?: string }> {
-  const { admission } = await loadAdmission(admissionId, "ipd.admit", "ipd.discharge");
+  const { admission } = await loadAdmission(admissionId, "ipd.doctorNotes");
   if (!logsOpen(admission.status)) return { error: "Notes can't be added now." };
   const visit = await prisma.visit.findUnique({ where: { id: admission.visitId }, select: { doctor: { select: { name: true } } } });
   const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-  const surgeryDate = admission.surgeryDate ? istDay(admission.surgeryDate) : "";
-  const pod = surgeryDate ? Math.round((new Date(`${istDay(new Date())}T00:00:00Z`).getTime() - new Date(`${surgeryDate}T00:00:00Z`).getTime()) / 86400000) : -1;
+  // Counted from the operation itself; a Pre-op patient who is not operated yet has no post-op day
+  const operated = operatedAt(await prisma.otCase.findUnique({ where: { admissionId }, select: { begunAt: true, endedAt: true } }));
+  const day = operated ?? admission.surgeryDate;
+  const surgeryDate = day ? istDay(day) : "";
+  const pod = surgeryDate && (operated || admission.admissionType !== "PRE_OP") ? Math.round((new Date(`${istDay(new Date())}T00:00:00Z`).getTime() - new Date(`${surgeryDate}T00:00:00Z`).getTime()) / 86400000) : -1;
   // The operated eye: the admission's, else the one advised in counselling
   const advised = admission.laterality ? null : (await prisma.visit.findUnique({ where: { id: admission.counsellingVisitId ?? admission.visitId }, select: { advisedSurgeryEye: true } }))?.advisedSurgeryEye;
   const eye = admission.laterality ?? advised ?? "";
@@ -675,7 +727,7 @@ export async function getNoteSeed(admissionId: string, postOpMeds: string[]): Pr
 
 /** Finalize and sign: saves the whole draft as one note (or overwrites `noteId`) and applies its medicine changes to the Treatment Chart. */
 export async function finalizeDoctorNote(admissionId: string, noteId: string | null, copy: EmrCopy, meds: NoteMedChanges): Promise<Result> {
-  const { user, admission } = await loadAdmission(admissionId, "ipd.admit", "ipd.discharge");
+  const { user, admission } = await loadAdmission(admissionId, "ipd.doctorNotes");
   if (!logsOpen(admission.status)) return { error: "Notes can't be added now." };
   if (!isEmrCopy(copy)) return { error: "Invalid note." };
 
@@ -687,6 +739,7 @@ export async function finalizeDoctorNote(admissionId: string, noteId: string | n
     ? (data.drugs as DrugOrder[])
     : emrMedsToOrders(await prisma.medication.findMany({ where: { visitId: admission.visitId }, orderBy: { createdAt: "asc" } }), admission.admittedOn);
   const now = new Date();
+  const drugsBefore = drugs;
   const stop = new Set(meds.stopIds);
   const stopped: string[] = [];
   drugs = drugs.map((d, i) => {
@@ -704,7 +757,7 @@ export async function finalizeDoctorNote(admissionId: string, noteId: string | n
     drugs.push({ id: `n${now.getTime().toString(36)}${Math.random().toString(36).slice(2, 7)}`, name, dose: m.dose.slice(0, 100), route: m.route.slice(0, 50), eye: m.eye.slice(0, 5), frequency: m.frequency.slice(0, 100), instructions: m.instructions.slice(0, 500), start: today, orderedBy: user.name, stopped: false });
   }
   if (added.length || stopped.length) {
-    const next = { ...data, v: 2, log: Array.isArray(data.log) ? data.log : [], drugs };
+    const next = { ...data, v: 2, log: [...(Array.isArray(data.log) ? data.log : []), ...drugChanges(drugsBefore, drugs, user.name, now.toISOString(), "in the doctor's note")], drugs };
     await prisma.ipdForm.upsert({
       where: { admissionId_key: { admissionId, key: "treatment" } },
       create: { admissionId, key: "treatment", title: titleOf("treatment", admission.forms), data: JSON.stringify(next) },
@@ -726,6 +779,7 @@ export async function finalizeDoctorNote(admissionId: string, noteId: string | n
   } else {
     await prisma.ipdDoctorNote.create({ data: { admissionId, data: json, text, byName: user.name } });
   }
+  await formLog(user, admissionId, noteId ? "DOCTOR_NOTE_EDITED" : "DOCTOR_NOTE_ADDED", {});
   refresh(admissionId);
   return {};
 }
@@ -736,20 +790,24 @@ export async function shiftToOt(admissionId: string): Promise<Result> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.shiftOt");
   if (admission.status !== "ADMITTED") return { error: "The file is not in the ward." };
   if (!canGoToOt(admission.admissionType)) return { error: "Conservative admissions are not shifted to OT." };
+  if (!isSurgeryEye(admission.laterality)) return { error: EYE_NEEDED };
   const keys = requiredKeys(admission.admissionType, admission.forms.map((f) => f.key), admission.fileTabs);
   const frozen = new Set(admission.forms.filter((f) => f.frozen).map((f) => f.key));
   const missing = keys.filter((k) => !frozen.has(k));
   if (missing.length) return { error: `Freeze every form first (${missing.length} left).` };
+  const alreadyInOt = await prisma.ipdAdmission.findFirst({ where: { patientId: admission.patientId, id: { not: admissionId }, status: "IN_OT" }, select: { id: true } });
+  if (alreadyInOt) return { error: "This patient is already in OT under another admission." };
   const now = new Date();
   await prisma.ipdAdmission.update({ where: { id: admissionId }, data: { status: "IN_OT", shiftedToOtAt: now, shiftedToOtBy: user.name } });
-  await audit(user.id, user.name, admissionId, "SHIFTED_TO_OT", { at: now.toISOString() });
+  // Shifted with consents not signed yet is allowed after the warning, and kept in the log
+  await audit(user.id, user.name, admissionId, "SHIFTED_TO_OT", { at: now.toISOString(), detail: unsignedText(unsignedConsents(await consentsOf(admissionId))) });
   refresh(admissionId, admission.visit.patient.udid);
   return {};
 }
 
 /* ── Discharge (summary signed with OTP) ───────────────────────────────── */
 
-export async function requestDischargeOtp(admissionId: string): Promise<Result & { email?: string }> {
+export async function requestDischargeOtp(admissionId: string): Promise<Result & { email?: string; testCode?: string }> {
   const { user, admission } = await loadAdmission(admissionId, "ipd.discharge");
   if (!canDischargeNow(admission.admissionType, admission.status)) return { error: "The patient can't be discharged at this stage." };
   const account = await prisma.user.findUnique({ where: { id: user.id }, select: { email: true } });
@@ -772,7 +830,7 @@ export async function requestDischargeOtp(admissionId: string): Promise<Result &
     </div>`,
   );
   const masked = account.email.replace(/^(.)(.*)(@.*)$/, (_, a, b, c) => a + "*".repeat(b.length) + c);
-  return { email: masked };
+  return { email: masked, testCode: codeForTestSite(code) };
 }
 
 export async function confirmDischarge(admissionId: string, code: string, summary: unknown, notes: string): Promise<Result> {
@@ -797,13 +855,27 @@ export async function confirmDischarge(admissionId: string, code: string, summar
     prisma.ipdAdmission.update({
       where: { id: admissionId },
       data: {
-        status: "DISCHARGED", dischargedAt: now, dischargedBy: user.name,
+        status: "DISCHARGED", dischargedAt: now, dischargedBy: user.name, libraryAt: istEndOfNextDay(now),
         dischargeNotes: notes.trim() || null, dischargeOtp: null, dischargeOtpExpires: null,
       },
     }),
   ]);
   await audit(user.id, user.name, admissionId, "DISCHARGED", { at: now.toISOString(), signedWith: "OTP" });
   refresh(admissionId, admission.visit.patient.udid);
+  return {};
+}
+
+/** Sends a discharged patient to the Patient Library now, instead of at the end of the next day. Also used after a discharge from OT. */
+export async function sendToLibrary(admissionId: string): Promise<Result> {
+  const { user, admission } = await loadAdmission(admissionId, "ipd.discharge");
+  if (admission.status !== "DISCHARGED") return { error: "Only a discharged patient can be sent to the Patient Library." };
+  const now = new Date();
+  if (!admission.libraryAt || admission.libraryAt > now) {
+    await prisma.ipdAdmission.update({ where: { id: admissionId }, data: { libraryAt: now } });
+    await audit(user.id, user.name, admissionId, "SENT_TO_LIBRARY", { at: now.toISOString() });
+  }
+  refresh(admissionId, admission.visit.patient.udid);
+  revalidatePath("/patients");
   return {};
 }
 
@@ -819,7 +891,7 @@ async function templateOwner(...permissions: string[]) {
 
 const TEMPLATE_KINDS = ["OT", "EDUCATION", "EDUCATION_PRE"];
 /** Education sets are also kept from the Counselling sheet. */
-const TEMPLATE_PERMS = ["ipd.edit", "counselling.edit"];
+const TEMPLATE_PERMS = ["ipd.edit", "counselling.edit", "ot.notes"];
 
 export async function saveIpdTemplate(kind: string, name: string, surgery: string | null, items: string[]): Promise<Result & { id?: string }> {
   const { doctorId, user } = await templateOwner(...TEMPLATE_PERMS);
@@ -838,33 +910,36 @@ export async function saveIpdTemplate(kind: string, name: string, surgery: strin
 }
 
 export async function renameIpdTemplate(id: string, name: string): Promise<Result> {
-  const { doctorId } = await templateOwner(...TEMPLATE_PERMS);
+  const { user, doctorId } = await templateOwner(...TEMPLATE_PERMS);
   const n = name.trim().slice(0, 120);
   if (!n) return { error: "Enter a name." };
   const r = await prisma.ipdTemplate.updateMany({ where: { id, doctorId }, data: { name: n } });
   if (!r.count) return { error: "Template not found." };
+  await writeAudit(user.id, "IpdTemplate", id, "TEMPLATE_RENAMED", { name: n }, { moduleName: "IPD", userName: user.name });
   revalidatePath("/ipd", "layout");
   return {};
 }
 
 /** Change a saved set: name, surgery and its points. */
 export async function updateIpdTemplate(id: string, name: string, surgery: string | null, items: string[]): Promise<Result> {
-  const { doctorId } = await templateOwner(...TEMPLATE_PERMS);
+  const { user, doctorId } = await templateOwner(...TEMPLATE_PERMS);
   const n = name.trim().slice(0, 120);
   if (!n) return { error: "Enter a name." };
   const list = items.map((x) => String(x).trim()).filter(Boolean).slice(0, 100).map((x) => x.slice(0, 1000));
   if (!list.length) return { error: "Add at least one point." };
   const r = await prisma.ipdTemplate.updateMany({ where: { id, doctorId }, data: { name: n, surgery: surgery?.trim() || null, items: JSON.stringify(list) } });
   if (!r.count) return { error: "Template not found." };
+  await writeAudit(user.id, "IpdTemplate", id, "TEMPLATE_UPDATED", { name: n }, { moduleName: "IPD", userName: user.name });
   revalidatePath("/ipd", "layout");
   revalidatePath("/counselling", "layout");
   return {};
 }
 
 export async function deleteIpdTemplate(id: string): Promise<Result> {
-  const { doctorId } = await templateOwner(...TEMPLATE_PERMS);
+  const { user, doctorId } = await templateOwner(...TEMPLATE_PERMS);
   const r = await prisma.ipdTemplate.deleteMany({ where: { id, doctorId } });
   if (!r.count) return { error: "Template not found." };
+  await writeAudit(user.id, "IpdTemplate", id, "TEMPLATE_DELETED", {}, { moduleName: "IPD", userName: user.name });
   revalidatePath("/ipd", "layout");
   return {};
 }

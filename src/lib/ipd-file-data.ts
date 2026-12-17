@@ -1,8 +1,10 @@
 // Server-only: builds the IPD patient file (shared by the IPD file page and the OT file page).
+import { loadRelatedPatients } from "@/lib/related-patients";
 import { prisma } from "@/lib/prisma";
-import { istTodayStr } from "@/lib/ist";
+import { istDayRange, istTodayStr } from "@/lib/ist";
+import { operatedAt } from "@/lib/ot";
 import { visitRecordScope } from "@/lib/patient-access";
-import type { SessionUser } from "@/lib/rbac";
+import { userCan, type SessionUser } from "@/lib/rbac";
 import { admissionTypeText, buildDischargeDraft, fromLastNote, otTemplateSteps } from "@/lib/ipd";
 import { isEmrCopy } from "@/lib/ipd-emr-copy";
 import {
@@ -15,6 +17,7 @@ import { allergyLine, latestDrugAllergy } from "@/lib/care-sync";
 import { implantFromCounselling, parseCounsellingConsents, parseCounsellingEducation, parseCounsellingImplant } from "@/lib/counselling-sheets";
 import { CASHLESS_TYPES, paymentLabel, parsePaymentDocs, SUPERSEDED } from "@/lib/counselling";
 import type { FileData } from "@/app/(app)/ipd/[admissionId]/PatientFile";
+import { withDoctorTitles } from "@/lib/doctor-titles";
 
 /** Category shown as the coloured badge, as on the patient Time Stamp. */
 const ACTIVITY_KIND: Record<string, "admission" | "form" | "update" | "ot" | "discharge" | "note" | "dose"> = {
@@ -35,8 +38,14 @@ const ACTIVITY_KIND: Record<string, "admission" | "form" | "update" | "ot" | "di
   OT_ABORTED: "ot",
   OT_OUTCOME: "ot",
   OT_NOTES_SAVED: "ot",
+  OT_NOTES_FROZEN: "ot",
+  OT_NOTES_UNFROZEN: "ot",
   OT_SHIFTED_TO_WARD: "ot",
+  OT_STEP_UNCHECKED: "ot",
+  OT_SENT_AGAIN: "ot",
+  OT_TIME_CORRECTED: "ot",
   DISCHARGED: "discharge",
+  SENT_TO_LIBRARY: "discharge",
 };
 
 const ACTIVITY_TEXT: Record<string, string> = {
@@ -57,9 +66,68 @@ const ACTIVITY_TEXT: Record<string, string> = {
   OT_ABORTED: "Operation aborted",
   OT_OUTCOME: "Operation status recorded",
   OT_NOTES_SAVED: "OT notes saved",
+  OT_NOTES_FROZEN: "OT notes frozen",
+  OT_NOTES_UNFROZEN: "OT notes unfrozen",
   OT_SHIFTED_TO_WARD: "Shifted to ward from OT",
+  OT_STEP_UNCHECKED: "OT step unchecked",
+  OT_SENT_AGAIN: "Sent to OT again",
+  OT_TIME_CORRECTED: "OT time corrected",
   DISCHARGED: "Discharged · summary signed with OTP",
+  SENT_TO_LIBRARY: "Sent to the Patient Library",
 };
+
+/** Everything logged on one admission, newest first (the file's Activity and the calendars' timelines). */
+export async function loadAdmissionActivity(a: {
+  id: string; createdAt: Date; admissionType: string; admissionTypeOther: string | null; returnedFromOtAt: Date | null;
+  forms: { key: string; data: string }[];
+  doctorNotes: { createdAt: Date; editedAt: Date | null; byName: string }[];
+  visit: { finalizedAt: Date | null; doctor: { name: string } };
+}): Promise<FileData["activity"]> {
+  const v = a.visit;
+  const audit = await prisma.auditLog.findMany({
+    where: { entityType: "IpdAdmission", entityId: a.id },
+    orderBy: { timestamp: "desc" },
+    take: 200,
+    select: { action: true, newValue: true, userName: true, timestamp: true },
+  });
+  // Notes and doses are kept in the forms themselves: each one is a timestamped line of the activity
+  const parseJson = (s: string) => { try { return JSON.parse(s); } catch { return {}; } };
+  const noteEvents = [
+    ...a.doctorNotes.flatMap((n) => [
+      { at: n.createdAt.toISOString(), by: n.byName, text: "Doctor's note added", detail: "", kind: "note" as const, form: "doctorNotes" },
+      ...(n.editedAt ? [{ at: n.editedAt.toISOString(), by: n.byName, text: "Doctor's note edited", detail: "", kind: "note" as const, form: "doctorNotes" }] : []),
+    ]),
+    ...(((parseJson(a.forms.find((f) => f.key === "nurse")?.data ?? "{}").entries ?? []) as { at?: string; by?: string; editedAt?: string }[]).flatMap((e) => [
+      ...(e.at ? [{ at: e.at, by: e.by ?? "", text: "Nurse note added", detail: "", kind: "note" as const, form: "nurse" }] : []),
+      ...(e.editedAt ? [{ at: e.editedAt, by: e.by ?? "", text: "Nurse note edited", detail: "", kind: "note" as const, form: "nurse" }] : []),
+    ])),
+    ...(((parseJson(a.forms.find((f) => f.key === "treatment")?.data ?? "{}").log ?? []) as { at?: string; by?: string; text?: string; kind?: string }[])
+      .filter((e) => e.kind === "dose" && e.at)
+      .map((e) => ({ at: e.at as string, by: e.by ?? "", text: "Dose given", detail: String(e.text ?? "").replace(/ given/, ""), kind: "dose" as const, form: "treatment" }))),
+  ];
+  return [
+    ...noteEvents,
+    ...audit.map((l) => {
+      let detail = "";
+      try {
+        const nv = l.newValue ? JSON.parse(l.newValue) : null;
+        if (l.action === "FORM_FROZEN" || l.action === "FORM_ADDED" || l.action === "FORM_REMOVED") detail = nv?.title ?? "";
+        if (l.action === "FILE_CREATED" && Array.isArray(nv?.tabs)) detail = nv.tabs.join(", ");
+        if (l.action === "PHOTO_ADDED") detail = nv?.name ?? "";
+        if (typeof nv?.detail === "string" && (l.action.startsWith("OT_") || l.action === "SHIFTED_TO_OT")) detail = nv.detail;
+        if (l.action === "TYPE_CHANGED") detail = `${admissionTypeText(nv?.from ?? "")} → ${admissionTypeText(nv?.to ?? "", nv?.other)}`;
+        if (l.action === "DETAILS_UPDATED") {
+          detail = [nv?.ward && `Ward ${nv.ward}`, nv?.floor && `Floor ${nv.floor}`, nv?.fileNo && `File ${nv.fileNo}`].filter(Boolean).join(" · ");
+        }
+      } catch { /* ignore */ }
+      let form = "";
+      try { const nv = l.newValue ? JSON.parse(l.newValue) : null; if (typeof nv?.key === "string") form = nv.key; } catch { /* ignore */ }
+      return { at: l.timestamp.toISOString(), by: l.userName ?? "", text: ACTIVITY_TEXT[l.action] ?? l.action, detail, kind: ACTIVITY_KIND[l.action] ?? "update", form };
+    }),
+    { at: (v.finalizedAt ?? a.createdAt).toISOString(), by: v.doctor.name, text: "Admitted (EMR finalized & signed)", detail: admissionTypeText(a.admissionType, a.admissionTypeOther), kind: "admission" as const },
+    ...(a.returnedFromOtAt ? [{ at: a.returnedFromOtAt.toISOString(), by: "", text: "Back to ward (post-op)", detail: "", kind: "ot" as const }] : []),
+  ].sort((x, y) => y.at.localeCompare(x.at));
+}
 
 /** The patient file for an admission in the user's scope, or null. */
 export async function loadIpdFileData(admissionId: string, user: SessionUser, returnTo?: string): Promise<FileData | null> {
@@ -70,6 +138,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     where: { id: admissionId, visit: { ...scope, finalizedAt: { not: null } } },
     include: {
       forms: true,
+      otCase: { select: { begunAt: true, endedAt: true, abortedAt: true } },
       doctorNotes: { orderBy: { createdAt: "desc" } },
       visit: {
         select: {
@@ -172,49 +241,11 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     };
   })() : null;
 
-  const audit = await prisma.auditLog.findMany({
-    where: { entityType: "IpdAdmission", entityId: a.id },
-    orderBy: { timestamp: "desc" },
-    take: 200,
-    select: { action: true, newValue: true, userName: true, timestamp: true },
-  });
-  // Notes and doses are kept in the forms themselves: each one is a timestamped line of the activity
-  const parseJson = (s: string) => { try { return JSON.parse(s); } catch { return {}; } };
-  const noteEvents = [
-    ...a.doctorNotes.flatMap((n) => [
-      { at: n.createdAt.toISOString(), by: n.byName, text: "Doctor's note added", detail: "", kind: "note" as const, form: "doctorNotes" },
-      ...(n.editedAt ? [{ at: n.editedAt.toISOString(), by: n.byName, text: "Doctor's note edited", detail: "", kind: "note" as const, form: "doctorNotes" }] : []),
-    ]),
-    ...(((parseJson(a.forms.find((f) => f.key === "nurse")?.data ?? "{}").entries ?? []) as { at?: string; by?: string; editedAt?: string }[]).flatMap((e) => [
-      ...(e.at ? [{ at: e.at, by: e.by ?? "", text: "Nurse note added", detail: "", kind: "note" as const, form: "nurse" }] : []),
-      ...(e.editedAt ? [{ at: e.editedAt, by: e.by ?? "", text: "Nurse note edited", detail: "", kind: "note" as const, form: "nurse" }] : []),
-    ])),
-    ...(((parseJson(a.forms.find((f) => f.key === "treatment")?.data ?? "{}").log ?? []) as { at?: string; by?: string; text?: string; kind?: string }[])
-      .filter((e) => e.kind === "dose" && e.at)
-      .map((e) => ({ at: e.at as string, by: e.by ?? "", text: "Dose given", detail: String(e.text ?? "").replace(/ given/, ""), kind: "dose" as const, form: "treatment" }))),
-  ];
-  const activity = [
-    ...noteEvents,
-    ...audit.map((l) => {
-      let detail = "";
-      try {
-        const nv = l.newValue ? JSON.parse(l.newValue) : null;
-        if (l.action === "FORM_FROZEN" || l.action === "FORM_ADDED" || l.action === "FORM_REMOVED") detail = nv?.title ?? "";
-        if (l.action === "FILE_CREATED" && Array.isArray(nv?.tabs)) detail = nv.tabs.join(", ");
-        if (l.action === "PHOTO_ADDED") detail = nv?.name ?? "";
-        if (typeof nv?.detail === "string" && l.action.startsWith("OT_")) detail = nv.detail;
-        if (l.action === "TYPE_CHANGED") detail = `${admissionTypeText(nv?.from ?? "")} → ${admissionTypeText(nv?.to ?? "", nv?.other)}`;
-        if (l.action === "DETAILS_UPDATED") {
-          detail = [nv?.ward && `Ward ${nv.ward}`, nv?.floor && `Floor ${nv.floor}`, nv?.fileNo && `File ${nv.fileNo}`].filter(Boolean).join(" · ");
-        }
-      } catch { /* ignore */ }
-      let form = "";
-      try { const nv = l.newValue ? JSON.parse(l.newValue) : null; if (typeof nv?.key === "string") form = nv.key; } catch { /* ignore */ }
-      return { at: l.timestamp.toISOString(), by: l.userName ?? "", text: ACTIVITY_TEXT[l.action] ?? l.action, detail, kind: ACTIVITY_KIND[l.action] ?? "update", form };
-    }),
-    { at: (v.finalizedAt ?? a.createdAt).toISOString(), by: v.doctor.name, text: "Admitted (EMR finalized & signed)", detail: admissionTypeText(a.admissionType, a.admissionTypeOther), kind: "admission" as const },
-    ...(a.returnedFromOtAt ? [{ at: a.returnedFromOtAt.toISOString(), by: "", text: "Back to ward (post-op)", detail: "", kind: "ot" as const }] : []),
-  ].sort((x, y) => y.at.localeCompare(x.at));
+  const activity = await loadAdmissionActivity(a);
+
+  // Once operated, the file counts its days from the day of the operation, not the planned one
+  const operated = operatedAt(a.otCase);
+  const surgeryDate = operated ? istDayRange(istTodayStr(operated)).dayStart : a.surgeryDate;
 
   const parse = (s: string) => { try { return JSON.parse(s); } catch { return {}; } };
 
@@ -234,7 +265,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     patientName: v.patient.name, age: v.patient.age, sex: v.patient.sex, patientId: v.patient.uhid ?? udid,
     hospital: v.hospital.name, doctor: v.doctor.name,
     surgery: a.surgery, eye: a.laterality, implant: a.implant, anaesthesia: a.anaesthesia,
-    surgeryDate: a.surgeryDate?.toISOString() ?? null, type: a.admissionType,
+    surgeryDate: surgeryDate?.toISOString() ?? null, type: a.admissionType,
   };
   const savedEducation = (() => { const t = a.forms.find((f) => f.key === "education"); const x = t ? parse(t.data) : null; return isV2(x) ? (x as EducationData) : null; })();
   // A Pre-op file starts from the sheets filled at counselling (until the ward saves its own)
@@ -256,7 +287,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
       doctor: v.doctor.name,
       admittedOn: a.admittedOn,
       expectedDischarge: a.expectedDischarge,
-      surgery: a.surgery, laterality: a.laterality, implant: a.implant, anaesthesia: a.anaesthesia, surgeryDate: a.surgeryDate,
+      surgery: a.surgery, laterality: a.laterality, implant: a.implant, anaesthesia: a.anaesthesia, surgeryDate,
       complaint: firstWith((x) => x.generalExam?.chiefComplaint, (t) => !!t.trim()),
       diagnoses: firstWith((x) => x.diagnoses, (t) => t.length > 0) ?? [],
       pastHistory: firstWith((x) => x.generalExam?.pastMedicalHistory, (t) => t !== "[]"),
@@ -302,7 +333,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     visitOpen: v.status !== "CLOSED" || (!!v.finalizedAt && istTodayStr(v.finalizedAt) === istTodayStr()),
     udid,
     returnTo: returnTo && returnTo.startsWith("/") ? returnTo : `/patients/${udid}?source=ipd&returnTo=${encodeURIComponent("/ipd")}`,
-    patient: { name: v.patient.name, age: v.patient.age, sex: v.patient.sex, id: v.patient.uhid ?? udid, mobile: v.patient.mobile, photoUrl: v.patient.photoUrl },
+    patient: { name: v.patient.name, age: v.patient.age, sex: v.patient.sex, id: v.patient.uhid ?? udid, mobile: v.patient.mobile, photoUrl: v.patient.photoUrl, related: (await loadRelatedPatients([v.patient.id])).get(v.patient.id) ?? [] },
     doctor: v.doctor.name,
     hospital: v.hospital.name,
     letterhead: {
@@ -318,7 +349,14 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     laterality: a.laterality,
     implant: a.implant,
     anaesthesia: a.anaesthesia,
-    surgeryDate: a.surgeryDate?.toISOString() ?? null,
+    surgeryDate: surgeryDate?.toISOString() ?? null,
+    canPrint: userCan(user, "ipd.print"),
+    // The same permissions the order and report actions ask for (ipd/actions.ts)
+    canOrder: ["ipd.edit", "emr.edit", "investigations.create"].some((p) => userCan(user, p)),
+    canReport: ["ipd.edit", "emr.edit", "emr.labReports.upload", "emr.labReports.edit", "investigations.edit"].some((p) => userCan(user, p)),
+    canEmr: userCan(user, "emr.view"),
+    surgeryLocked: a.status === "DISCHARGED" || (!!a.otCase?.begunAt && !a.otCase.abortedAt),
+    aborted: !!a.otCase?.abortedAt,
     admittedOn: a.admittedOn.toISOString(),
     expectedDischarge: a.expectedDischarge?.toISOString() ?? null,
     ward: a.ward,
@@ -335,6 +373,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     shiftedToOtAt: a.shiftedToOtAt?.toISOString() ?? null,
     returnedFromOtAt: a.returnedFromOtAt?.toISOString() ?? null,
     dischargedAt: a.dischargedAt?.toISOString() ?? null,
+    libraryDue: a.status === "DISCHARGED" && a.libraryAt && a.libraryAt > new Date() ? a.libraryAt.toISOString() : null,
     latestVisit: latest ? { id: latest.id, date: latest.date.toISOString(), complaint: latest.generalExam?.chiefComplaint ?? null, diagnoses: latest.diagnoses } : null,
     dischargedBy: a.dischargedBy,
     dischargeNotes: a.dischargeNotes,
@@ -370,5 +409,5 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     emrMeds: v.medications.map((m) => ({ name: m.drugName, dose: m.dosage ?? "", frequency: m.frequency ?? "", route: m.route ?? "", eye: m.laterality ?? "", instructions: m.instructions ?? "" })),
   };
 
-  return data;
+  return withDoctorTitles(v.id, data);
 }

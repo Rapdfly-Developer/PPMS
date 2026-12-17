@@ -12,10 +12,10 @@ export default async function IpdFilePage({
   searchParams,
 }: {
   params: Promise<{ admissionId: string }>;
-  searchParams: Promise<{ returnTo?: string }>;
+  searchParams: Promise<{ returnTo?: string; open?: string }>;
 }) {
   const { admissionId } = await params;
-  const { returnTo } = await searchParams;
+  const { returnTo, open } = await searchParams;
   const user = await requirePermission("ipd.view");
   const data = await loadIpdFileData(admissionId, user, returnTo);
   if (!data) notFound();
@@ -28,12 +28,13 @@ export default async function IpdFilePage({
   return (
     <PatientFile
       data={data}
+      openNewNote={open === "doctorNote"}
       can={{
         edit: userCan(user, "ipd.edit"),
         admit: userCan(user, "ipd.admit"),
         shiftOt: userCan(user, "ipd.shiftOt"),
         discharge: userCan(user, "ipd.discharge"),
-        doctorNotes: userCan(user, "ipd.admit") || userCan(user, "ipd.discharge"),
+        doctorNotes: userCan(user, "ipd.doctorNotes"),
         profile: userCan(user, "patients.view"),
         ot: userCan(user, "ot.view"),
       }}

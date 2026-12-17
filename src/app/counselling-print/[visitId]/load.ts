@@ -6,11 +6,12 @@ import { visitRecordScope } from "@/lib/patient-access";
 import { completeEducation, defaultConsents, defaultEducation, upgradeConsents, type ConsentsData, type EducationData, type FormContext } from "@/lib/ipd-forms";
 import { parseCounsellingConsents, parseCounsellingEducation, parseCounsellingImplant } from "@/lib/counselling-sheets";
 import { SUPERSEDED } from "@/lib/counselling";
+import { withDoctorTitles } from "@/lib/doctor-titles";
 
 export const SEX: Record<string, string> = { MALE: "Male", FEMALE: "Female", OTHER: "Other" };
 
 export async function loadCounsellingPrint(visitId: string) {
-  const user = await requirePermission("counselling.view");
+  const user = await requirePermission("counselling.print");
   const scope = await visitRecordScope(user);
   if (!scope) notFound();
   const v = await prisma.visit.findFirst({
@@ -36,6 +37,7 @@ export async function loadCounsellingPrint(visitId: string) {
     },
   });
   if (!v) notFound();
+  v.counsellingRecord = await withDoctorTitles(visitId, v.counsellingRecord);
   const rec = v.counsellingRecord;
   const pid = v.patient.uhid ?? v.patient.udid ?? v.patient.id;
   const ctx: FormContext = {

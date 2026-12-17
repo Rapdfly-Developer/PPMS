@@ -5,7 +5,7 @@ import { canRecordRefraction } from "@/lib/refraction-access";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
-import { Phone, MapPin, Calendar, Hash, IdCard, Briefcase, FileText, Link2, Users } from "lucide-react";
+import { Phone, MapPin, Calendar, Hash, IdCard, Briefcase, FileText, Link2 } from "lucide-react";
 import { decryptAadhaar, maskAadhaar } from "@/lib/crypto";
 import { PatientProfileClient, type SerialVisit, type TodayVisit, type LastVisitSummary, type LongitudinalVisit } from "./PatientProfileClient";
 import { PatientActionsPanel } from "./PatientHistoryButtons";
@@ -14,6 +14,8 @@ import { EditPatientButton } from "../EditPatientButton";
 import { fileHref } from "@/lib/file-href";
 import { getNoShowRegistry, noShowScopeFor } from "@/lib/noShowRegistry";
 import { visitRecordScope } from "@/lib/patient-access";
+import { loadRelatedPatients } from "@/lib/related-patients";
+import { RelatedPatients } from "@/components/ui/RelatedPatients";
 
 const CATEGORY_STYLES: Record<string, string> = {
   GENERAL:    "bg-white/20 text-white border border-white/30",
@@ -60,16 +62,12 @@ export default async function PatientProfilePage({
           diagnoses:   { select: { description: true, laterality: true, status: true } },
         },
       },
-      referralPatient: { select: { id: true, name: true, udid: true } },
-      referredPatients: {
-        select: { id: true, name: true, udid: true, referralRelationship: true },
-        take: 10,
-        orderBy: { createdAt: "desc" },
-      },
+      referralPatient: { select: { name: true } },
     },
   });
 
   if (!patient) notFound();
+  const related = (await loadRelatedPatients([patient.id])).get(patient.id) ?? [];
 
 
   /* ── Derived ──────────────────────────────────────────────────────────── */
@@ -358,6 +356,9 @@ export default async function PatientProfilePage({
 
   // Opened from IPD: "Open Patient File" replaces Today's Visit / View Last Visit EMR
   let ipdFileHref: string | null = null;
+  // "Open Doctor's Notes": the same file, on its Doctor's Notes tab with a new note open
+  let ipdNotesHref: string | null = null;
+  let ipdNoFile = false;
   // First time: "Create Patient File" asks which tabs the file gets
   let ipdCreate: { admissionId: string; type: string; hasCounselling: boolean; visitDate: string } | null = null;
   if (source === "ipd" && userCan(user, "ipd.view")) {
@@ -368,6 +369,8 @@ export default async function PatientProfilePage({
       select: { id: true, fileCreatedAt: true, admissionType: true, counsellingVisitId: true, visit: { select: { date: true } } },
     }) : null;
     if (adm) ipdFileHref = `/ipd/${adm.id}?returnTo=${encodeURIComponent(profileReturnPath)}`;
+    if (ipdFileHref && userCan(user, "ipd.doctorNotes")) ipdNotesHref = `${ipdFileHref}&open=doctorNote`;
+    ipdNoFile = !!adm && !adm.fileCreatedAt;
     if (adm && !adm.fileCreatedAt && userCan(user, "ipd.edit")) {
       ipdCreate = { admissionId: adm.id, type: adm.admissionType, hasCounselling: !!adm.counsellingVisitId, visitDate: adm.visit.date.toISOString() };
     }
@@ -486,57 +489,12 @@ export default async function PatientProfilePage({
                 <span className="whitespace-pre-wrap"><span className="font-semibold text-white/55">Notes:</span> {patient.notes}</span>
               </div>
             )}
-            {/* Referral info */}
+            <RelatedPatients people={related} limit={6} className="mt-3" />
+            {/* Who referred the patient: the source typed at registration, or the linked patient */}
             {(patient.referredBy || patient.referralPatient) && (
               <div className="flex items-start gap-1.5 mt-2 text-caption sm:text-xs text-white/70">
                 <span className="text-white/50 mt-0.5 shrink-0"><Link2 size={13} /></span>
-                <span>
-                  <span className="font-semibold text-white/55">Referred by:</span>{" "}
-                  {patient.referralPatient ? (
-                    <>
-                      <a
-                        href={`/patients/${patient.referralPatient.udid}`}
-                        className="underline underline-offset-2 hover:text-white transition-colors"
-                      >
-                        {patient.referralPatient.name}
-                      </a>
-                      {" "}
-                      <span className="text-white/45 font-mono text-caption">({patient.referralPatient.udid})</span>
-                      {patient.referralRelationship && (
-                        <span className="ml-1 px-1.5 py-0.5 rounded-full bg-white/10 text-white/60 text-caption">
-                          {patient.referralRelationship}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    patient.referredBy
-                  )}
-                </span>
-              </div>
-            )}
-            {/* Related patients — those who listed this patient as their referrer */}
-            {(patient.referredPatients?.length ?? 0) > 0 && (
-              <div className="flex items-start gap-1.5 mt-2 text-caption sm:text-xs text-white/70">
-                <span className="text-white/50 mt-0.5 shrink-0"><Users size={13} /></span>
-                <span>
-                  <span className="font-semibold text-white/55">Related patients:</span>{" "}
-                  {patient.referredPatients!.map((rp, i) => (
-                    <span key={rp.id}>
-                      {i > 0 && <span className="text-white/35">, </span>}
-                      <a
-                        href={`/patients/${rp.udid}`}
-                        className="underline underline-offset-2 hover:text-white transition-colors"
-                      >
-                        {rp.name}
-                      </a>
-                      {rp.referralRelationship && (
-                        <span className="ml-1 px-1.5 py-0.5 rounded-full bg-white/10 text-white/60 text-caption">
-                          {rp.referralRelationship}
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                </span>
+                <span><span className="font-semibold text-white/55">Referred by:</span> {patient.referredBy || patient.referralPatient?.name}</span>
               </div>
             )}
           </div>
@@ -582,8 +540,10 @@ export default async function PatientProfilePage({
           allowEmrEdit={source !== "total-dispensed"}
             showTodayVisit={showTodayVisit}
             ipdFileHref={ipdFileHref}
+            ipdNotesHref={ipdNotesHref}
             ipdFileLabel={ipdFileLabel}
             ipdCreate={ipdCreate}
+            ipdNoFile={ipdNoFile}
             timelineEntries={timelineEntries}
             todayVisitSummary={todayVisitSummary}
             lastVisitSummary={lastVisitSummary}

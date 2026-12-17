@@ -5,6 +5,7 @@ import { formatDistanceToNow, format } from "date-fns";
 import { Bell, Calendar, BedDouble, Cake, CheckCheck } from "lucide-react";
 import { MarkAllReadButton } from "./MarkAllReadButton";
 import Link from "next/link";
+import { OT_NOTES_NOTIFICATION, otNotesAdmission } from "@/lib/ot-notes-reminder";
 
 // ── Birthday helpers ──────────────────────────────────────────────────────────
 
@@ -159,6 +160,7 @@ function NotificationRow({ n }: { n: NotifRow }) {
   const isBirthday = n.type === "BIRTHDAY";
   const birthdayUdid = isBirthday && n.entityId ? n.entityId.split(":")[1] : null;
   const profileHref = birthdayUdid ? `/patients/${birthdayUdid}` : null;
+  const otAdmission = n.type === OT_NOTES_NOTIFICATION ? otNotesAdmission(n.entityId) : null;
 
   return (
     <div
@@ -197,6 +199,11 @@ function NotificationRow({ n }: { n: NotifRow }) {
               className="text-caption sm:text-xs text-[var(--color-primary-600)] hover:underline font-medium"
             >
               View profile
+            </Link>
+          )}
+          {otAdmission && (
+            <Link href={`/ot/${otAdmission}`} className="text-caption sm:text-xs text-[var(--color-primary-600)] hover:underline font-medium">
+              Open OT notes
             </Link>
           )}
         </div>

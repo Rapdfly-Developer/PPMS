@@ -15,6 +15,46 @@ export interface KindCfg { label: string; hex: string }
 const DAY_LABELS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 const keyOf = (iso: string) => format(new Date(iso), "yyyy-MM-dd");
 
+/** The badges of an IPD admission's activity. */
+export const IPD_ACTIVITY_KINDS = {
+  admission: { label: "Admission", hex: "#0EA5E9" },
+  form: { label: "Form", hex: "#14B8A6" },
+  update: { label: "Update", hex: "#F59E0B" },
+  ot: { label: "OT", hex: "#8B5CF6" },
+  discharge: { label: "Discharge", hex: "#10B981" },
+  note: { label: "Note", hex: "#6366F1" },
+  dose: { label: "Dose", hex: "#EC4899" },
+} satisfies Record<string, KindCfg>;
+
+/** Events as small cards linked by a line. */
+export function TimelineList({ events, kinds }: { events: TimelineEvent[]; kinds: Record<string, KindCfg> }) {
+  return (
+    <ol className="pl-1">
+      {events.map((e, i) => {
+        const base = kinds[e.kind] ?? { label: e.kind, hex: "#94A3B8" };
+        const cfg = base;
+        const dot = e.tab ?? base.hex;
+        return (
+          <li key={i} className="relative flex gap-3" title={e.detail ?? undefined}>
+            <div className="flex shrink-0 flex-col items-center">
+              <span className="mt-2 size-2.5 shrink-0 rounded-full shadow-sm ring-2 ring-white" style={{ background: dot }} />
+              {i < events.length - 1 && <span className="mt-1 w-px flex-1 bg-[var(--color-border)]" />}
+            </div>
+            <div className="mb-3 min-w-0 flex-1 rounded-xl border border-l-4 border-[var(--color-border)] bg-white px-3 py-2" style={{ borderLeftColor: dot }}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide" style={{ background: `${cfg.hex}1f`, color: cfg.hex }}>{cfg.label}</span>
+                <span className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--color-ink-400)]">{format(new Date(e.at), "h:mm a")}</span>
+              </div>
+              <p className="mt-1 truncate text-sm font-semibold leading-tight text-[var(--color-ink-800)]">{e.title}</p>
+              {e.by && <p className="mt-0.5 truncate text-[11px] text-[var(--color-ink-400)]">{e.by}</p>}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export function ActivityPanel({ kicker, title, events, kinds, onClose }: {
   kicker: string; title: string; events: TimelineEvent[]; kinds: Record<string, KindCfg>; onClose: () => void;
 }) {
@@ -109,29 +149,7 @@ export function ActivityPanel({ kicker, title, events, kinds, onClose }: {
                 <p className="text-xs text-[var(--color-ink-400)]">No activity on this date</p>
               </div>
             ) : (
-              <ol className="pl-1">
-                {dayEvents.map((e, i) => {
-                  const base = kinds[e.kind] ?? { label: e.kind, hex: "#94A3B8" };
-                  const cfg = base;
-                  const dot = e.tab ?? base.hex;
-                  return (
-                    <li key={i} className="relative flex gap-3" title={e.detail ?? undefined}>
-                      <div className="flex shrink-0 flex-col items-center">
-                        <span className="mt-2 size-2.5 shrink-0 rounded-full shadow-sm ring-2 ring-white" style={{ background: dot }} />
-                        {i < dayEvents.length - 1 && <span className="mt-1 w-px flex-1 bg-[var(--color-border)]" />}
-                      </div>
-                      <div className="mb-3 min-w-0 flex-1 rounded-xl border border-l-4 border-[var(--color-border)] bg-white px-3 py-2" style={{ borderLeftColor: dot }}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide" style={{ background: `${cfg.hex}1f`, color: cfg.hex }}>{cfg.label}</span>
-                          <span className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--color-ink-400)]">{format(new Date(e.at), "h:mm a")}</span>
-                        </div>
-                        <p className="mt-1 truncate text-sm font-semibold leading-tight text-[var(--color-ink-800)]">{e.title}</p>
-                        {e.by && <p className="mt-0.5 truncate text-[11px] text-[var(--color-ink-400)]">{e.by}</p>}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              <TimelineList events={dayEvents} kinds={kinds} />
             )}
           </div>
         </div>

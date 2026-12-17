@@ -3,18 +3,20 @@ import { format } from "date-fns";
 import { istTodayRange, toISTWall } from "@/lib/ist";
 import { userCan, type SessionUser } from "@/lib/rbac";
 import { getLicenseForHospital } from "@/lib/license";
-import { DashboardClient } from "./DashboardClient";
+import { DashboardClient, type DashboardProps } from "./DashboardClient";
 import { LicenseBanner } from "./LicenseBanner";
 
 export async function HospitalDashboard({
   user,
   hospitalId,
   returnTo,
+  ipdRows,
+  otRows,
 }: {
   user: SessionUser;
   hospitalId: string;
   returnTo?: string;
-}) {
+} & Pick<DashboardProps, "ipdRows" | "otRows">) {
   const now       = new Date();
   const { dayStart, dayEnd } = istTodayRange();
 
@@ -112,6 +114,8 @@ export async function HospitalDashboard({
         newEncounterHref="/appointments/book"
         newEncounterLabel="Add Walk-in"
         returnTo={returnTo}
+        ipdRows={ipdRows}
+        otRows={otRows}
       />
     </>
   );
