@@ -250,6 +250,10 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState("");
   const [confirmFreeze, setConfirmFreeze] = useState(false);
+  // Investigation Reports in OT: tests ticked in the order form but not ordered yet, found when Freeze is clicked
+  const [unordered, setUnordered] = useState(0);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tickedNotOrdered = () => Number(/(\d+) tests? selected/.exec(bodyRef.current?.textContent ?? "")?.[1] ?? 0);
   const [editSummary, setEditSummary] = useState(false);
   const [emrPrompt, setEmrPrompt] = useState(false);
   // The tab's colour shows beside the form's heading
@@ -466,7 +470,7 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
               <Lock size={12} /> {frozenText}
             </span>
           ) : canFreeze ? (
-            <button disabled={pending} onClick={() => (ot ? freeze() : setConfirmFreeze(true))} className={btnPrimary}>
+            <button disabled={pending} onClick={() => { const n = ot && keyName === "investigations" ? tickedNotOrdered() : 0; if (n) setUnordered(n); else if (ot) freeze(); else setConfirmFreeze(true); }} className={btnPrimary}>
               <Lock size={14} /> {ot ? (ot.edited ? "Verify & freeze" : "Freeze") : display ? "Confirm & Freeze" : "Freeze"}
             </button>
           ) : (
@@ -494,9 +498,20 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
         </div>
       )}
 
+      {unordered > 0 && (
+        <ConfirmDialog
+          title="Tests not ordered yet"
+          message={`${unordered} test${unordered === 1 ? " is" : "s are"} ticked but not ordered. Freezing now clears ${unordered === 1 ? "it" : "them"} and nothing is ordered.`}
+          warning="To order them, go back and press Place Order before freezing."
+          confirmLabel="Freeze without ordering" cancelLabel="Go back"
+          onConfirm={() => { setUnordered(0); setOrdering(false); freeze(); }}
+          onCancel={() => setUnordered(0)}
+        />
+      )}
+
       {/* These two save each change by themselves, so a change is noticed here */}
       {ot && !frozen && (keyName === "counselling" || keyName === "investigations")
-        ? <div onInputCapture={() => ot.setEdited(true)} onChangeCapture={() => ot.setEdited(true)}
+        ? <div ref={bodyRef} onInputCapture={() => ot.setEdited(true)} onChangeCapture={() => ot.setEdited(true)}
             onClickCapture={(e) => { if ((e.target as Element).closest("button:not([role=tab]):not([aria-expanded])")) ot.setEdited(true); }}>{body}</div>
         : body}
 
