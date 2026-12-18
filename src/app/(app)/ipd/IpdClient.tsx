@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format, isSameDay, isSameMonth, startOfMonth } from "date-fns";
@@ -55,6 +55,9 @@ const TAB_META: Record<Tab, { glyph: React.ReactNode; hint: string; icon: string
 
 const SEX_SHORT: Record<string, string> = { MALE: "M", FEMALE: "F", OTHER: "O" };
 const day = (iso: string | null) => (iso ? format(new Date(iso), "d MMM yyyy, EEE") : null);
+
+/** Where the chosen card and tab are kept while moving between the list and a patient. */
+const VIEW_KEY = "ipd-list-view";
 
 /** Which tab a patient belongs to (Overall holds everyone). */
 function tabOf(r: IpdRow): Tab {
@@ -237,6 +240,20 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
   const router = useRouter();
   const [card, setCard]               = useState<Card>("TODAY");
   const [pickedTab, setTab]           = useState<Tab | null>(null);
+  // The card and tab come back as they were when returning from a patient (kept for this browser tab only)
+  useEffect(() => {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? "null") as { card?: Card; tab?: Tab | null } | null;
+      if (v?.card) setCard(v.card);
+      if (v && v.tab !== undefined) setTab(v.tab);
+    } catch { /* storage unavailable */ }
+  }, []);
+  // Saved only once a card or tab is clicked, so opening the page never overwrites what was kept
+  const picked = useRef(false);
+  useEffect(() => {
+    if (!picked.current) return;
+    try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ card, tab: pickedTab })); } catch { /* storage unavailable */ }
+  }, [card, pickedTab]);
   const [search, setSearch]           = useState("");
   const [typeFilter, setTypeFilter]   = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -306,7 +323,7 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
         const m = TAB_META[t];
         const on = t === tab;
         return (
-          <button key={t} type="button" role="tab" aria-selected={on} onClick={() => setTab(t)}
+          <button key={t} type="button" role="tab" aria-selected={on} onClick={() => { picked.current = true; setTab(t); }}
             title={left ? `Discharged: ${t}` : m.hint} style={on ? undefined : { borderColor: "transparent" }}
             className={`shrink-0 inline-flex items-center gap-2 h-10 pl-3 pr-3.5 rounded-t-xl border border-b-0 text-xs font-semibold whitespace-nowrap transition-colors ${
               on
@@ -355,22 +372,22 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
         <StatCard
           label="Today · in IPD" count={inHouse.length}
           icon={<Clock size={17} className="text-sky-600" />} accent="text-sky-700" iconBg="bg-sky-50"
-          onClick={() => setCard("TODAY")} active={card === "TODAY"}
+          onClick={() => { picked.current = true; setCard("TODAY"); }} active={card === "TODAY"}
         />
         <StatCard
           label="Upcoming · counselling partial" count={upcomingList.length}
           icon={<CalendarDays size={17} className="text-amber-600" />} accent="text-amber-700" iconBg="bg-amber-50"
-          onClick={() => setCard("UPCOMING")} active={card === "UPCOMING"}
+          onClick={() => { picked.current = true; setCard("UPCOMING"); }} active={card === "UPCOMING"}
         />
         <StatCard
           label="Discharged" count={dischargedList.length}
           icon={<LogOut size={17} className="text-emerald-600" />} accent="text-emerald-700" iconBg="bg-emerald-50"
-          onClick={() => { if (!left) setTab(null); setCard("DISCHARGED"); }} active={left}
+          onClick={() => { picked.current = true; if (!left) setTab(null); setCard("DISCHARGED"); }} active={left}
         />
         <StatCard
           label="Overall · calendar" count={filtered.length}
           icon={<Layers size={17} className="text-[var(--color-primary-600)]" />} accent="text-[var(--color-primary-700)]" iconBg="bg-[var(--color-primary-50)]"
-          onClick={() => setCard("OVERALL")} active={card === "OVERALL"}
+          onClick={() => { picked.current = true; setCard("OVERALL"); }} active={card === "OVERALL"}
         />
       </div>
 
