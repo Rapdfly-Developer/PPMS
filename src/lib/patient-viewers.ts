@@ -62,6 +62,11 @@ export async function viewPage(user: SessionUser, id: string, page: string): Pro
   });
 }
 
+/** Does someone else have this page open right now? */
+export async function openedByOthers(userId: string, page: string): Promise<boolean> {
+  return (await prisma.patientViewer.count({ where: { page, userId: { not: userId }, seenAt: { gte: new Date(Date.now() - STALE_MS) } } })) > 0;
+}
+
 export async function leavePage(user: SessionUser, id: string): Promise<void> {
   await prisma.patientViewer.deleteMany({ where: { id, userId: user.id } });
 }

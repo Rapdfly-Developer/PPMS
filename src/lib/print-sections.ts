@@ -56,6 +56,9 @@ export const REFRACTION_PRINT_METHODS: PrintSection[] = REFRACTION_METHODS.map((
   id: rxMethodParam(m), label: m, short: m === "Subjective", long: true, hasData: (v: any) => hasRefractionMethod(v.refraction, m),
 }));
 
+/** The sections of the Ophthal tab. */
+export const OPHTHAL_IDS = ["va", "rx", "cv", "cs", "iop", "gonio", "ant", "pos", "deviation", "eom", "exo", "tear", "lacrimal", "diplopia", "hess"];
+
 export const PRINT_SECTIONS: PrintSection[] = ([
   // General
   { id: "cc",       label: "Chief Complaint",            short: true,  long: true, hasData: (v) => filled(v.generalExam?.chiefComplaint) },
@@ -95,3 +98,12 @@ export const PRINT_SECTIONS: PrintSection[] = ([
   { id: "referral", label: "Referral",                   short: true,  long: true, hasData: (v) => !!v.referralEnabled },
   { id: "surgical", label: "Surgical Counselling",       short: false, long: true, hasData: (v) => !!v.surgeryAdvised && filled(v.advisedSurgeryName) },
 ] satisfies PrintSection[]).filter((s) => !(HIDE_DIPLOPIA_HESS && (s.id === "diplopia" || s.id === "hess")));
+
+/** The visit fields the Ophthal tab writes. */
+const OPHTHAL_FIELDS = [
+  "visualAcuity", "refraction", "colourVisionCS", "iopReadings", "gonioNotes", "anteriorSegment", "posteriorSegment",
+  "oculoplasty", "tearFilm", "lacrimalSac", "diplopiaChart", "hessChart",
+];
+/** Anything recorded in the Ophthal tab of this visit (or of a doctor's note, which has the same shape). */
+export const hasOphthal = (visit: Record<string, unknown>) => PRINT_SECTIONS.some((s) => OPHTHAL_IDS.includes(s.id) && s.hasData(visit));
+export const onlyOphthal = (visit: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(OPHTHAL_FIELDS.map((f) => [f, visit[f] ?? null]));

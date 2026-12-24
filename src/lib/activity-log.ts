@@ -43,6 +43,8 @@ const TEXT: Record<string, string> = {
   "Diagnosis|LATERALITY": "Changed the diagnosis eye", "Diagnosis|CONFIRM": "Confirmed a diagnosis", "Diagnosis|PROTOCOL": "Updated the diagnosis protocol",
   "IOPReading|ADD": "Added an IOP reading", "IOPReading|DELETE": "Deleted an IOP reading",
   "InvestigationOrder|ADD": "Ordered an investigation", "InvestigationOrder|DELETE": "Removed an investigation", "InvestigationOrder|STATUS": "Changed the investigation status",
+  OT_FORMS_FROZEN_ON_OPEN: "Forms left open were frozen on opening the OT file",
+  PATIENT_LINKED: "Linked a related patient", PATIENT_UNLINKED: "Removed a patient link",
   RESULT_ATTACHED: "Uploaded an investigation report", RESULT_ADDED: "Uploaded another investigation report",
   RESULT_REMOVED: "Removed an investigation report", EXTRA_RESULT_REMOVED: "Removed an investigation report",
   "PastExternalVisit|ADD": "Added an outside record", "PastExternalVisit|RENAME": "Renamed an outside record",
@@ -94,10 +96,11 @@ function moduleOf(r: Entry): string {
   if (r.moduleName === "Auth") return "Settings";
   if (r.moduleName === "Patient" || r.moduleName === "patients") return "Patient Library";
   if (r.moduleName === "PLUGIN" || r.entityType.startsWith("PLUGIN")) return "Plugins";
+  if (r.moduleName === "OPD") return "Today's Queue"; // the module's earlier name, still on the saved entries
   if (r.moduleName) return r.moduleName;
   if (r.entityType === "CounsellingRecord") return "Counselling";
   if (r.entityType.startsWith("Ipd")) return "IPD";
-  if (r.entityType === "Appointment") return "OPD";
+  if (r.entityType === "Appointment") return "Today's Queue";
   if (EMR_ENTITIES.has(r.entityType)) return "EMR";
   if (SETTINGS.includes(r.entityType)) return "Settings";
   return "Other";

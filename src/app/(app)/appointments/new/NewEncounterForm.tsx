@@ -17,10 +17,10 @@ import { TealSelect } from "@/components/ui/TealSelect";
 import { keywordEntries } from "@/components/emr/KeywordField";
 import { CHIEF_COMPLAINT_FIELD_KEY } from "@/lib/constants";
 import { ComplaintChips } from "@/components/ui/ComplaintChips";
+import { RELATIONSHIP_CHIPS } from "@/lib/relations";
 import { MatchHighlight } from "@/components/ui/MatchHighlight";
 import { chipMatcher, CHIP_MATCH_CLASS } from "@/lib/chip-match";
 
-const RELATIONSHIP_CHIPS = ["Brother", "Sister", "Parent", "Child", "Spouse", "Relative", "Friend", "Other"];
 
 function sinceToDays(sinceStr: string): number {
   const m = sinceStr.match(/(\d+)\s*(days?|weeks?|months?|years?)/i);

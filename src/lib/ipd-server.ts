@@ -74,3 +74,18 @@ export async function returnFileFromOt(admissionId: string) {
     data: { status: "POST_OP", returnedFromOtAt: new Date() },
   });
 }
+
+/** The patient's IPD file edited last: its details, its forms or its doctor's notes. Files not created yet count only when there is no other. */
+export async function latestEditedFile(patientId: string, scope: Prisma.VisitWhereInput): Promise<string | null> {
+  const files = await prisma.ipdAdmission.findMany({
+    where: { patientId, visit: { ...scope, finalizedAt: { not: null } } },
+    select: {
+      id: true, updatedAt: true, fileCreatedAt: true,
+      forms: { select: { updatedAt: true }, orderBy: { updatedAt: "desc" }, take: 1 },
+      doctorNotes: { select: { createdAt: true, editedAt: true } },
+    },
+  });
+  const edited = (f: (typeof files)[number]) =>
+    Math.max(f.updatedAt.getTime(), f.forms[0]?.updatedAt.getTime() ?? 0, ...f.doctorNotes.map((n) => (n.editedAt ?? n.createdAt).getTime()));
+  return [...files].sort((a, b) => Number(!!b.fileCreatedAt) - Number(!!a.fileCreatedAt) || edited(b) - edited(a))[0]?.id ?? null;
+}

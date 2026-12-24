@@ -18,6 +18,7 @@ export function EmrBannerNavButtons({
   decisionSupportSlot,
   udid,
   canMarkUnavailable = false,
+  linkPatient,
 }: {
   priorRecordsCount: number;
   visitId: string;
@@ -28,6 +29,8 @@ export function EmrBannerNavButtons({
   udid: string;
   /** Shows the "Patient unavailable" button (open visit, and the role may close it). */
   canMarkUnavailable?: boolean;
+  /** The Link patient icon, for those who may link patients. */
+  linkPatient?: ReactNode;
 }) {
   const { setActiveTab } = useEmrTabs();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -91,6 +94,7 @@ export function EmrBannerNavButtons({
             Vili Chat
           </button>
         )}
+        {linkPatient}
         {canMarkUnavailable && (
           <button
             onClick={() => setConfirmUnavailable(true)}

@@ -2,6 +2,7 @@ import { requirePermission } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { visitRecordScope } from "@/lib/patient-access";
 import { counsellingStatus, reportsValidUntil, SUPERSEDED } from "@/lib/counselling";
+import { surgeryStages } from "@/lib/operated-on";
 import { CounsellingClient, type CounsellingRow } from "./CounsellingClient";
 
 export const metadata = { title: "Counselling" };
@@ -37,6 +38,7 @@ export default async function CounsellingPage() {
     },
   });
 
+  const stages = await surgeryStages(visits.map((v) => v.id));
   const rows: CounsellingRow[] = visits
     .map((v) => {
       const rec = v.counsellingRecord;
@@ -55,6 +57,7 @@ export default async function CounsellingPage() {
         invDone: v.investigationOrders.filter((o) => o.resultRef).length,
         invTotal: v.investigationOrders.length,
         status: counsellingStatus(rec),
+        stage: stages.get(v.id) ?? null,
         tentativeDate: (rec?.dateOfSurgery ?? v.advisedSurgeryDate)?.toISOString() ?? null,
         implant: rec?.implant ?? null,
         reportsValidUntil: rec?.reportsValidUntil?.toISOString() ?? null,

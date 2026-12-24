@@ -42,7 +42,7 @@ export function ConsentTabBar({ items, active, onSelect, editable, onAdd, onRemo
   const addCustom = () => { if (title.trim()) { onAdd(title.trim()); done(); } };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/70 p-1.5">
+    <div className="flat-tray flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/70 p-1.5">
       {items.map((t) => {
         const on = t.id === active;
         const asking = confirm === t.id;

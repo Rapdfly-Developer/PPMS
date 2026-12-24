@@ -9,12 +9,17 @@ import { Phone, MapPin, Calendar, Hash, IdCard, Briefcase, FileText, Link2 } fro
 import { decryptAadhaar, maskAadhaar } from "@/lib/crypto";
 import { PatientProfileClient, type SerialVisit, type TodayVisit, type LastVisitSummary, type LongitudinalVisit } from "./PatientProfileClient";
 import { PatientActionsPanel } from "./PatientHistoryButtons";
+import { INV_NOTE_PERMS } from "@/lib/investigation-note";
 import { DeletePatientButton } from "../DeletePatientButton";
 import { EditPatientButton } from "../EditPatientButton";
 import { fileHref } from "@/lib/file-href";
 import { getNoShowRegistry, noShowScopeFor } from "@/lib/noShowRegistry";
 import { visitRecordScope } from "@/lib/patient-access";
+import { latestEditedFile } from "@/lib/ipd-server";
+import { loadIpdProfileSummary, type IpdProfileSummary } from "@/lib/ipd-profile-summary";
+import { LINK_PERMS } from "@/lib/relations";
 import { loadRelatedPatients } from "@/lib/related-patients";
+import { LinkPatientButton } from "@/components/ui/LinkPatientButton";
 import { RelatedPatients } from "@/components/ui/RelatedPatients";
 
 const CATEGORY_STYLES: Record<string, string> = {
@@ -354,29 +359,37 @@ export default async function PatientProfilePage({
       : null,
   ].filter(Boolean) as { icon: React.ReactNode; label: string }[];
 
-  // Opened from IPD: "Open Patient File" replaces Today's Visit / View Last Visit EMR
+  // Opened from IPD: "Open File" replaces Today's Visit / View Last Visit EMR
   let ipdFileHref: string | null = null;
-  // "Open Doctor's Notes": the same file, on its Doctor's Notes tab with a new note open
+  // "Open Doctor's Notes": the same file, on its Doctor's Notes tab with a new note open. Only for a patient opened from
+  // OPD; from IPD or the Patient Library the notes are reached through the patient file
   let ipdNotesHref: string | null = null;
   let ipdNoFile = false;
+  // The discharge summary, or the latest doctor's note until the discharge; without either the visit summary stays
+  let ipdSummary: IpdProfileSummary | null = null;
   // First time: "Create Patient File" asks which tabs the file gets
+  let ipdFileLabel: string | undefined;
+  // From the Patient Library a patient with more than one admission opens on the file edited last
+  const fromLibrary = /^\/patients(\?|$)/.test(returnTo ?? "");
   let ipdCreate: { admissionId: string; type: string; hasCounselling: boolean; visitDate: string } | null = null;
   if (source === "ipd" && userCan(user, "ipd.view")) {
     const ipdScope = await visitRecordScope(user);
+    const latestId = ipdScope && fromLibrary ? await latestEditedFile(patient.id, ipdScope) : null;
+    if (latestId) ipdFileLabel = "Open Latest File";
     const adm = ipdScope ? await prisma.ipdAdmission.findFirst({
-      where: { patientId: patient.id, visit: { ...ipdScope, finalizedAt: { not: null } } },
+      where: { ...(latestId ? { id: latestId } : {}), patientId: patient.id, visit: { ...ipdScope, finalizedAt: { not: null } } },
       orderBy: { admittedOn: "desc" },
       select: { id: true, fileCreatedAt: true, admissionType: true, counsellingVisitId: true, visit: { select: { date: true } } },
     }) : null;
     if (adm) ipdFileHref = `/ipd/${adm.id}?returnTo=${encodeURIComponent(profileReturnPath)}`;
-    if (ipdFileHref && userCan(user, "ipd.doctorNotes")) ipdNotesHref = `${ipdFileHref}&open=doctorNote`;
+    if (ipdFileHref && /^\/opd(\?|$)/.test(returnTo ?? "") && userCan(user, "ipd.doctorNotes")) ipdNotesHref = `${ipdFileHref}&open=doctorNote`;
     ipdNoFile = !!adm && !adm.fileCreatedAt;
+    if (adm && ipdScope) ipdSummary = await loadIpdProfileSummary(adm.id, ipdScope);
     if (adm && !adm.fileCreatedAt && userCan(user, "ipd.edit")) {
       ipdCreate = { admissionId: adm.id, type: adm.admissionType, hasCounselling: !!adm.counsellingVisitId, visitDate: adm.visit.date.toISOString() };
     }
   }
   // Opened from OT: "Open OT Notes" takes the user back to the operation's OT notes
-  let ipdFileLabel: string | undefined;
   if (source === "ot" && userCan(user, "ot.view")) {
     const otScope = await visitRecordScope(user);
     const fromId = ot || returnTo?.match(/^\/ot\/([^/?#]+)/)?.[1];
@@ -431,8 +444,9 @@ export default async function PatientProfilePage({
                   </span>
                 </div>
               </div>
-              {(userCan(user, "patients.edit") || userCan(user, "patients.delete")) && (
+              {(userCan(user, "patients.edit") || userCan(user, "patients.delete") || LINK_PERMS.some((p) => userCan(user, p))) && (
                 <div className="flex items-center gap-1 shrink-0">
+                  {LINK_PERMS.some((p) => userCan(user, p)) && <LinkPatientButton patientId={patient.id} name={patient.name} people={related} size={16} className="rounded-lg p-1.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white" />}
                   {userCan(user, "patients.edit") && <EditPatientButton
                     patientId={patient.id}
                     className="rounded-lg p-1.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
@@ -521,7 +535,7 @@ export default async function PatientProfilePage({
               view:   userCan(user, "investigations.view"),
               upload: userCan(user, "emr.labReports.upload") || userCan(user, "emr.labReports.edit") || userCan(user, "investigations.edit") || userCan(user, "emr.edit"),
               remove: userCan(user, "emr.labReports.edit") || userCan(user, "investigations.edit") || userCan(user, "emr.edit"),
-              notes:  userCan(user, "investigations.create") || userCan(user, "investigations.edit") || userCan(user, "emr.edit"),
+              notes:  INV_NOTE_PERMS.some((p) => userCan(user, p)),
               order:  userCan(user, "investigations.create"),
             }}
           />
@@ -544,6 +558,8 @@ export default async function PatientProfilePage({
             ipdFileLabel={ipdFileLabel}
             ipdCreate={ipdCreate}
             ipdNoFile={ipdNoFile}
+            ipdSummary={ipdSummary}
+            ipdLive={source === "ipd" && !!ipdFileHref}
             timelineEntries={timelineEntries}
             todayVisitSummary={todayVisitSummary}
             lastVisitSummary={lastVisitSummary}

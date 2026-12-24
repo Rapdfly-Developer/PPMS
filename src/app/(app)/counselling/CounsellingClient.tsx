@@ -26,6 +26,8 @@ export interface CounsellingRow {
   invDone: number;
   invTotal: number;
   status: CounsellingStatus;
+  /** Admitted for this surgery, or already operated; null before that. */
+  stage: "ADMITTED" | "OPERATED" | null;
   tentativeDate: string | null;
   implant: string | null;
   reportsValidUntil: string | null;
@@ -75,14 +77,18 @@ export function isExpired(r: { status: CounsellingStatus; reportsValidUntil: str
   return open && !!r.reportsValidUntil && new Date(r.reportsValidUntil) < new Date();
 }
 
-/** Status used by the cards and Status filter: expired reports must be redone, so they count as Pending. */
+/**
+ * Status used by the cards and Status filter: expired reports must be redone, so they count as Pending. Not once the
+ * patient is admitted, and an operated patient's counselling is over.
+ */
 function listStatus(r: CounsellingRow): CounsellingStatus {
-  return isExpired(r) ? "PENDING" : r.status;
+  if (r.stage === "OPERATED") return "COMPLETED";
+  return !r.stage && isExpired(r) ? "PENDING" : r.status;
 }
 
-/** No Show: the tentative date has passed and counselling is not complete (Pending or Partial). */
+/** No Show: the tentative date has passed, counselling is not complete (Pending or Partial) and the patient never came in. */
 export function isNoShow(r: CounsellingRow): boolean {
-  if (!r.tentativeDate || new Date(r.tentativeDate) >= startOfDay(new Date())) return false;
+  if (r.stage || !r.tentativeDate || new Date(r.tentativeDate) >= startOfDay(new Date())) return false;
   const s = listStatus(r);
   return s === "PENDING" || s === "PARTIAL";
 }
@@ -124,7 +130,14 @@ function StatCard({
 /* ── At-a-glance tags (derived from data already on the row) ───────────── */
 const daysFromToday = (iso: string) => differenceInCalendarDays(new Date(iso), new Date());
 
+function StageTag({ r }: { r: CounsellingRow }) {
+  if (!r.stage) return null;
+  const operated = r.stage === "OPERATED";
+  return <span className={`inline-flex items-center rounded-md border px-1.5 py-px text-micro font-semibold whitespace-nowrap ${operated ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-sky-50 text-sky-700 border-sky-200"}`}>{operated ? "Operated" : "Admitted"}</span>;
+}
+
 function DaysTag({ r }: { r: CounsellingRow }) {
+  if (r.stage === "OPERATED") return null;
   if (!r.tentativeDate) return null;
   const d = daysFromToday(r.tentativeDate);
   const done = r.status === "COMPLETED";
@@ -245,7 +258,7 @@ function TentativeDate({ r }: { r: CounsellingRow }) {
   return (
     <span className="text-label sm:text-sm font-semibold text-[var(--color-ink-800)]">
       {r.tentativeDate ? format(new Date(r.tentativeDate), "d MMM yyyy, EEE") : <span className="italic font-normal text-[var(--color-ink-300)]">Not set</span>}
-      {r.tentativeDate && <span className="block mt-1"><DaysTag r={r} /></span>}
+      {(r.tentativeDate || r.stage) && <span className="mt-1 flex flex-wrap gap-1"><StageTag r={r} /><DaysTag r={r} /></span>}
       {r.status === "POSTPONED" && !r.postponedIndefinitely && r.postponedUntil && (
         <span className="block text-caption font-medium text-orange-700">Expected {format(new Date(r.postponedUntil), "d MMM yyyy, EEE")}</span>
       )}

@@ -2,7 +2,9 @@ import { requirePermission, userCan } from "@/lib/rbac";
 import { canRecordRefraction } from "@/lib/refraction-access";
 import { getStaffHospitalId } from "@/lib/booking-scope";
 import { prisma } from "@/lib/prisma";
+import { LINK_PERMS } from "@/lib/relations";
 import { loadRelatedPatients } from "@/lib/related-patients";
+import { LinkPatientButton } from "@/components/ui/LinkPatientButton";
 import { RelatedPatients } from "@/components/ui/RelatedPatients";
 import { istTodayRange, istTodayStr, istDayRange } from "@/lib/ist";
 import { notFound, redirect } from "next/navigation";
@@ -20,6 +22,7 @@ import { GeneralExamTab } from "./GeneralExamTab";
 import { PastExternalVisitsTab } from "./PastExternalVisitsTab";
 import { OphthalmicExamTab } from "./OphthalmicExamTab";
 import { InvestigationsTab } from "./InvestigationsTab";
+import { INV_NOTE_PERMS } from "@/lib/investigation-note";
 import { AssessmentTab } from "./AssessmentTab";
 import { PlanTab } from "./PlanTab";
 import { EmrTabsShell } from "./EmrTabsShell";
@@ -310,6 +313,8 @@ export default async function PatientDetailedEMR({
   const canEditInvestigationsTab = !viewOnlySource && !visitLocked && (
     fullEdit || userCan(user, "investigations.create") || userCan(user, "investigations.edit")
   );
+  // The doctor's notes on uploaded reports stay editable after the visit is closed
+  const canNoteInvestigations = !viewOnlySource && INV_NOTE_PERMS.some((p) => userCan(user, p));
   const canEditAnterior = !viewOnlySource && !visitLocked && (
     fullEdit || userCan(user, "emr.anterior.edit")
   );
@@ -582,6 +587,11 @@ export default async function PatientDetailedEMR({
           </div>
         </div>
 
+        {/* No visit yet: the row of buttons is not there, so Link patient stands alone */}
+        {!activeVisit && LINK_PERMS.some((p) => userCan(user, p)) && (
+          <div className="relative z-10 flex px-3 pb-2"><LinkPatientButton patientId={patient.id} name={patient.name} people={related} /></div>
+        )}
+
         {/* Quick-nav buttons into hidden tabs — sit at the foot of the banner */}
         {activeVisit && (
           <EmrBannerNavButtons
@@ -589,6 +599,7 @@ export default async function PatientDetailedEMR({
             visitId={activeVisit.id}
             udid={udid}
             canMarkUnavailable={activeVisit.status === "IN_PROGRESS" && !viewOnlySource && (userCan(user, "emr.create") || canPartialDispense)}
+            linkPatient={LINK_PERMS.some((p) => userCan(user, p)) ? <LinkPatientButton patientId={patient.id} name={patient.name} people={related} className="flex items-center px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:bg-white/25 text-white/80 border border-white/15 transition-colors" /> : null}
             canUseCopilot={canUseCopilot}
             canUseChat={canUseChat}
             chatGreetingName={user.role === "DOCTOR" ? "Doctor" : user.name.split(" ")[0] || "there"}
@@ -738,7 +749,7 @@ export default async function PatientDetailedEMR({
                   : undefined,
                 content: canViewInvestigationsTab ? (
                   <div className="flex flex-col gap-4">
-                    <InvestigationsTab visit={activeVisit} priorVisits={priorVisits} udid={udid} readOnly={!canEditInvestigationsTab} canOrder={canOrderInvestigations} resultUploadedAt={resultUploadedAt} />
+                    <InvestigationsTab visit={activeVisit} priorVisits={priorVisits} udid={udid} readOnly={!canEditInvestigationsTab} canNote={canNoteInvestigations} canOrder={canOrderInvestigations} resultUploadedAt={resultUploadedAt} />
                   </div>
                 ) : null,
               },

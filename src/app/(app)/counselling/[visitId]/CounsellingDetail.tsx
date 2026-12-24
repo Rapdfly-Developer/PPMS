@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { LinkPatientButton } from "@/components/ui/LinkPatientButton";
 import { RelatedPatients } from "@/components/ui/RelatedPatients";
 import type { RelatedPatient } from "@/lib/relations";
 import { differenceInCalendarDays, differenceInMonths, format } from "date-fns";
@@ -38,6 +39,7 @@ import {
   addCounsellingExtraReport, removeCounsellingReport, removeCounsellingExtraReport, rescheduleNoShow,
 } from "../actions";
 import { ReportFilesMenu } from "@/components/emr/ReportFilesMenu";
+import { InvestigationNote } from "@/components/emr/InvestigationNote";
 import { ConsentTabBar } from "@/components/ui/ConsentTabBar";
 import { WeekdayHint } from "@/components/ui/WeekdayHint";
 import { ConsentLockBar, SignedConsentUpload, SignedConsentView } from "@/components/ui/SignedConsent";
@@ -77,6 +79,10 @@ export interface CounsellingDetailData {
   laterality: string | null;
   anaesthesia: string | null;
   surgeryNotes: string | null;
+  /** The day the operation was really done; null until then. */
+  operatedOn: string | null;
+  /** Admitted for this surgery, or already operated; null before that. */
+  stage: "ADMITTED" | "OPERATED" | null;
   /** From the EMR; edits here are saved back into this visit's EMR allergies. */
   drugAllergy: { text: string; nkda: boolean };
   doctorName: string;
@@ -244,17 +250,8 @@ function ConfirmLine({ label, strong, inline, children }: { label: string; stron
 const isImage = (ref: string) => /\.(png|jpe?g|webp|gif)(\?|$)/i.test(ref);
 
 /* Investigations sheet: the same layout as Previous Investigations in the EMR.
-   Counsellors upload, re-upload and remove report files only; no new orders,
-   no changes to the doctor's notes. */
-
-/** Read-only box for a value set when the test was ordered. */
-function InfoBox({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`min-w-0 rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-sunken)]/70 px-2.5 py-1.5 text-label leading-snug ${className}`}>
-      {children}
-    </div>
-  );
-}
+   Counsellors upload, re-upload and remove report files only; no new orders.
+   The doctor's notes can be written by those allowed to in the EMR. */
 
 function PriorityPill({ priority }: { priority: string }) {
   const map: Record<string, string> = {
@@ -309,8 +306,8 @@ function UploadButton({ visitId, orderId, label, addMore = false, onDone }: { vi
   );
 }
 
-function InvestigationCard({ order, visitId, canUpload, onView, onChanged }: {
-  order: CounsellingOrder; visitId: string; canUpload: boolean; onView: (url: string) => void; onChanged: () => void;
+function InvestigationCard({ order, visitId, canUpload, canNote, onView, onChanged }: {
+  order: CounsellingOrder; visitId: string; canUpload: boolean; canNote: boolean; onView: (url: string) => void; onChanged: () => void;
 }) {
   // Any of the patient's reports can be changed here (same as the EMR)
   const locked = !canUpload;
@@ -319,7 +316,7 @@ function InvestigationCard({ order, visitId, canUpload, onView, onChanged }: {
   const orderedAt = format(new Date(order.createdAt), "dd MMM yyyy, EEE, h:mm a");
 
   const lateralityBadge = (
-    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-caption font-bold text-[var(--color-primary-700)]">
+    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-caption font-bold text-[var(--color-primary-700)]">
       {order.laterality ?? ""}
     </span>
   );
@@ -333,7 +330,7 @@ function InvestigationCard({ order, visitId, canUpload, onView, onChanged }: {
   // Report not uploaded: one bar
   if (!order.resultRef) {
     return (
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)] transition-colors hover:border-[var(--color-primary-200)]">
+      <div className="inv-compact rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)] transition-colors hover:border-[var(--color-primary-200)]">
         <div className="flex flex-wrap items-center gap-2">
           {lateralityBadge}
           <div className="min-w-[8rem] max-w-[14rem] flex-none">{nameBox}</div>
@@ -355,24 +352,29 @@ function InvestigationCard({ order, visitId, canUpload, onView, onChanged }: {
   // Report uploaded: details, then one Report button for the file(s)
   const extraFiles = parseExtraResults(order.extraResultRefs);
   return (
-    <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)] transition-colors hover:border-[var(--color-primary-200)]">
+    <div className="inv-compact rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)] transition-colors hover:border-[var(--color-primary-200)]">
       <div className="flex flex-wrap items-start gap-2 lg:flex-nowrap">
         {lateralityBadge}
-        <div className="flex min-w-[8rem] max-w-[14rem] flex-none flex-col items-start gap-1.5">
+        <div className="flex min-w-[8rem] max-w-[14rem] flex-none flex-col items-start gap-0.5">
           <div className="w-full">{nameBox}</div>
           <PriorityPill priority={order.priority} />
         </div>
-        <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-1.5 overflow-hidden">
+        <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-0.5 overflow-hidden">
           <div className="w-full">{inViewOfBox}</div>
           <span className="inline-flex items-start gap-1 text-caption text-[var(--color-ink-500)]">
             <Clock size={10} className="mt-0.5 shrink-0" />Ordered {orderedAt}
           </span>
         </div>
-        <div className="flex min-w-[12rem] flex-[2] flex-col items-start gap-1.5">
+        <div className="flex min-w-[12rem] flex-[2] flex-col items-start gap-0.5">
           <div className="w-full">
-            <InfoBox className="text-[var(--color-ink-700)] whitespace-pre-wrap">
-              <span className="text-[var(--color-ink-400)]">Doctor&apos;s notes: </span>{order.doctorNotes ?? ""}
-            </InfoBox>
+            <InvestigationNote
+              dense
+              orderId={order.id}
+              testName={order.testName}
+              note={order.doctorNotes}
+              canEdit={canNote}
+              boxClassName="min-w-0 rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-sunken)]/70 px-2.5 py-1 text-label leading-snug text-[var(--color-ink-700)]"
+            />
           </div>
           {order.resultAt && (
             <span className="inline-flex items-center gap-1 text-caption text-[var(--color-ink-500)] whitespace-nowrap">
@@ -397,7 +399,7 @@ function InvestigationCard({ order, visitId, canUpload, onView, onChanged }: {
 }
 
 /** Investigations sheet: every order for the patient by date, like Previous Investigations in the EMR. */
-function InvestigationsPanel({ data, canUpload, onChanged, action }: { data: CounsellingDetailData; canUpload: boolean; onChanged: () => void; action?: React.ReactNode }) {
+function InvestigationsPanel({ data, canUpload, canNote, onChanged, action }: { data: CounsellingDetailData; canUpload: boolean; canNote: boolean; onChanged: () => void; action?: React.ReactNode }) {
   const [viewUrl, setViewUrl] = useState<string | null>(null);
   const grouped = useMemo(() => {
     const map = new Map<string, CounsellingOrder[]>();
@@ -441,16 +443,16 @@ function InvestigationsPanel({ data, canUpload, onChanged, action }: { data: Cou
           <p className="text-label sm:text-sm font-medium text-[var(--color-ink-500)]">No previous investigations</p>
         </div>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
           {grouped.map(([dateLabel, dayOrders]) => (
             <div key={dateLabel}>
-              <div className="flex items-center gap-3 mb-3">
+              <div className="flex items-center gap-3 mb-1.5">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary-50)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary-700)] ring-1 ring-[var(--color-primary-100)]"><CalendarDays size={11} />{dateLabel}</span>
                 <div className="flex-1 h-px bg-gradient-to-r from-[var(--color-primary-100)] to-transparent" />
               </div>
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
                 {dayOrders.map((o) => (
-                  <InvestigationCard key={o.id} order={o} visitId={data.visitId} canUpload={canUpload} onView={setViewUrl} onChanged={onChanged} />
+                  <InvestigationCard key={o.id} order={o} visitId={data.visitId} canUpload={canUpload} canNote={canNote} onView={setViewUrl} onChanged={onChanged} />
                 ))}
               </div>
             </div>
@@ -620,10 +622,10 @@ function SectionCard({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <section id={id} className={`scroll-mt-4 rounded-2xl border bg-[var(--color-surface)] ${locked ? "border-dashed border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40" : "border-[var(--color-border)] shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]"}`}>
+    <section id={id} className={`flat-box scroll-mt-4 rounded-2xl border bg-[var(--color-surface)] ${locked ? "border-dashed border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40" : "border-[var(--color-border)] shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]"}`}>
       <header
         onClick={locked ? undefined : () => setOpen((v) => !v)}
-        className={`h-10 flex items-center gap-2.5 px-4 ${locked ? "" : `cursor-pointer select-none ${open ? "border-b border-[var(--color-border)]/70" : ""}`}`}>
+        className={`flat-head h-10 flex items-center gap-2.5 px-4 ${locked ? "" : `cursor-pointer select-none ${open ? "border-b border-[var(--color-border)]/70" : ""}`}`}>
         <span className={`relative w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${locked ? "bg-[var(--color-surface-sunken)] text-[var(--color-ink-300)]" : "bg-gradient-to-br from-[var(--color-primary-50)] to-[var(--color-primary-100)] text-[var(--color-primary-700)]"}`}>
           {icon}
         </span>
@@ -638,7 +640,7 @@ function SectionCard({
               <ChevronDown size={14} className={`shrink-0 text-[var(--color-ink-300)] transition-transform ${open ? "rotate-180" : ""}`} />
             </>}
       </header>
-      {!locked && open && <div className="px-4 py-3.5">{children}</div>}
+      {!locked && open && <div className="flat-body px-4 py-3.5">{children}</div>}
     </section>
   );
 }
@@ -767,7 +769,7 @@ type SheetId = "sheet" | "investigations" | "consents" | "education" | "diet";
 const consentTabLabel = (c: ConsentItem) => (["General", "GVP", "Anaesthesia", "Negative"].includes(c.id) ? c.id : c.title);
 
 export function CounsellingDetail({
-  data, canEdit, canFit, canAddInvestigations, canUpload, canViewProfile, canPrint = false, embed = false,
+  data, canEdit, canFit, canAddInvestigations, canUpload, canNote = false, canLink = false, canViewProfile, canPrint = false, embed = false,
 }: {
   data: CounsellingDetailData;
   /** Only the Counselling Sheet with its own Save (the IPD file's Counselling Sheet tab). */
@@ -777,6 +779,10 @@ export function CounsellingDetail({
   /** Ordering more investigations has its own permission (not for counsellors unless the Super Admin ticks it). */
   canAddInvestigations: boolean;
   canUpload: boolean;
+  /** May write the doctor's notes on uploaded reports. */
+  canNote?: boolean;
+  /** May link related patients from the banner. */
+  canLink?: boolean;
   canViewProfile: boolean;
   canPrint?: boolean;
 }) {
@@ -832,7 +838,9 @@ export function CounsellingDetail({
   const dateEditable = canEdit;
   // Consents and education stay editable until Eligible
   const sheetsEditable = canEdit;
-  const expired = rec.fitForSurgery && !rec.eligibleForSurgery && !!rec.reportsValidUntil && new Date(rec.reportsValidUntil) < new Date();
+  // Once operated, the reports and the planned date are history
+  const operated = data.stage === "OPERATED";
+  const expired = !operated && rec.fitForSurgery && !rec.eligibleForSurgery && !!rec.reportsValidUntil && new Date(rec.reportsValidUntil) < new Date();
 
   const details = useMemo(
     () => ({ implant, dateOfSurgery: dateOfSurgery || null, paymentMode: paymentMode || null, paymentType: paymentType || null, schemeName, policyNumber, paymentDocs, estimateAmount: estimate === "" ? null : Number(estimate),
@@ -986,7 +994,7 @@ export function CounsellingDetail({
 
   // No Show: the saved tentative date has passed and counselling is not complete
   const savedDay = rec.dateOfSurgery ? istTodayStr(new Date(rec.dateOfSurgery)) : "";
-  const noShow = !!savedDay && savedDay < istTodayStr() && !rec.eligibleForSurgery && !rec.surgeryDeferred && !(rec.fitForSurgery && advanceDone);
+  const noShow = !operated && !!savedDay && savedDay < istTodayStr() && !rec.eligibleForSurgery && !rec.surgeryDeferred && !(rec.fitForSurgery && advanceDone);
   const reportsTaken = currentOrders.some((o) => o.resultRef);
 
   const save = () => {
@@ -1032,7 +1040,7 @@ export function CounsellingDetail({
     });
   };
 
-  const statusLabel = expired ? "Reports Expired" : STATUS_META[data.status].label;
+  const statusLabel = operated ? "Operated" : expired ? "Reports Expired" : STATUS_META[data.status].label;
   const daysToSurgery = dateOfSurgery ? differenceInCalendarDays(new Date(`${dateOfSurgery}T00:00:00`), new Date()) : null;
 
   const surgeryFull = [data.surgery, data.laterality ? LATERALITY_LABEL[data.laterality] ?? data.laterality : "", data.anaesthesia ?? ""].filter(Boolean).join(" · ");
@@ -1184,7 +1192,7 @@ export function CounsellingDetail({
           <InlineField label="Tentative Date" tight>
             <div className="flex flex-wrap items-center gap-2"><input type="date" value={dateOfSurgery} min={istTodayStr()} max={!noShow && rec.fitForSurgery && rec.reportsValidUntil ? istTodayStr(new Date(rec.reportsValidUntil)) : undefined} disabled={!dateEditable} onChange={(e) => setDate(e.target.value)} className={`${inputCls} sm:w-44`} /><WeekdayHint value={dateOfSurgery} /></div>
             {noShow && dateEditable && (
-              <p className="mt-1 inline-flex items-center gap-1 text-caption font-medium text-red-600"><UserX size={12} /> No show: the date has passed. Pick a new date and Save.</p>
+              <p className="mt-1 inline-flex items-center gap-1 text-caption font-medium text-red-600"><UserX size={12} /> {data.stage ? "The surgery date has passed." : "No show: the date has passed."} Pick a new date and Save.</p>
             )}
           </InlineField>
         </div>
@@ -1493,6 +1501,7 @@ export function CounsellingDetail({
     <InvestigationsPanel
       data={data}
       canUpload={canUpload}
+      canNote={canNote}
       onChanged={() => router.refresh()}
     />
     </div>
@@ -1651,6 +1660,7 @@ export function CounsellingDetail({
               className="w-8 h-8 rounded-full bg-white/10 ring-1 ring-white/15 flex items-center justify-center text-white/75 hover:bg-white/20 hover:text-white transition-colors">
               <History size={15} />
             </button>
+            {canLink && <LinkPatientButton patientId={data.patient.id} name={data.patient.name} people={data.patient.related} size={15} className="w-8 h-8 rounded-full bg-white/10 ring-1 ring-white/15 flex items-center justify-center text-white/75 hover:bg-white/20 hover:text-white transition-colors" />}
             {canViewProfile && (
               <Link
                 href={`/patients/${data.patient.udid}?returnTo=/counselling&source=counselling`}
@@ -1673,7 +1683,7 @@ export function CounsellingDetail({
                   <h2 className="text-base sm:text-lg font-bold text-white leading-tight tracking-tight">{data.patient.name}</h2>
                   <span className="text-xs font-medium text-white/60">{data.patient.age}y · {data.patient.sex.charAt(0).toUpperCase()}</span>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 ring-1 ring-white/20 px-2 py-0.5 text-micro font-semibold text-white">
-                    <span className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : STATUS_META[data.status].dot}`} />
+                    <span className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : operated ? "bg-emerald-500" : STATUS_META[data.status].dot}`} />
                     {statusLabel}
                   </span>
                 </div>
@@ -1710,7 +1720,7 @@ export function CounsellingDetail({
             </div>
 
             {/* Right: surgery | date, in one glass panel */}
-            <div className="lg:w-[52%] lg:mr-20 shrink-0 rounded-2xl bg-white/[0.08] ring-1 ring-white/15 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div className={`lg:w-[52%] ${canLink ? "lg:mr-[7.25rem]" : "lg:mr-20"} shrink-0 rounded-2xl bg-white/[0.08] ring-1 ring-white/15 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]`}>
               <div className="min-w-0 px-4 py-3">
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/50">Surgery</p>
                 <p className="mt-1.5" title={surgeryFull}>
@@ -1781,7 +1791,7 @@ export function CounsellingDetail({
             <CounsellingOverview
               sheet={sheet}
               surgery={data.surgery} laterality={data.laterality} anaesthesia={data.anaesthesia} surgeryNotes={data.surgeryNotes}
-              implant={implant} dateOfSurgery={dateOfSurgery} implantInfo={implantInfo}
+              implant={implant} dateOfSurgery={dateOfSurgery} operatedOn={data.operatedOn} implantInfo={implantInfo}
               payment={paymentLabel(paymentMode, paymentType)}
               payerLabel={cashless?.nameLabel ?? ""} payer={cashless ? schemeName : ""}
               idLabel={cashless?.idLabel ?? ""} payerId={cashless ? policyNumber : ""}
@@ -1865,16 +1875,21 @@ export function CounsellingDetail({
             {/* Surgery */}
             <ConfirmCard icon={<Scissors size={13} />} title="Surgery">
               <ConfirmLine inline label="Surgery">
-                <SurgeryChip eye={data.laterality} surgery={data.surgery} anaesthesia={data.anaesthesia} />
+                <SurgeryChip eye={data.laterality} surgery={data.surgery} />
+                <span className="ml-3 inline-block"><span className="text-caption font-normal text-[var(--color-ink-400)]">Anaesthesia: </span>{data.anaesthesia || "-"}</span>
+                <span className="ml-3 inline-block"><span className="text-caption font-normal text-[var(--color-ink-400)]">Tentative date: </span><b>{dateOfSurgery ? fmtDate(new Date(dateOfSurgery).toISOString()) : "-"}</b></span>
               </ConfirmLine>
-              {data.anaesthesia && <ConfirmLine inline label="Anaesthesia">{data.anaesthesia}</ConfirmLine>}
-              <ConfirmLine inline label="Implant">{implant || "-"}</ConfirmLine>
+              {data.surgeryNotes?.trim() && <ConfirmLine inline label="Surgery notes">{data.surgeryNotes.trim()}</ConfirmLine>}
+            </ConfirmCard>
+
+            {/* Implant */}
+            <ConfirmCard icon={<Package size={13} />} title="Implant details">
+              <ConfirmLine inline label="Type of implant">{implant || "-"}</ConfirmLine>
               {hasCounsellingImplant(implantInfo) && (
-                <ConfirmLine inline label="Implant details">{(implantKind === "IOL"
+                <ConfirmLine inline label="Details">{(implantKind === "IOL"
                   ? [implantInfo.manufacturer, implantInfo.model, implantInfo.power && `${implantInfo.power} D`, implantInfo.aConstant && `A ${implantInfo.aConstant}`]
                   : implantFieldsFor(implantKind).map((f) => implantInfo[f.key])).filter(Boolean).join(" · ")}</ConfirmLine>
               )}
-              <ConfirmLine inline label="Tentative date" strong>{dateOfSurgery ? fmtDate(new Date(dateOfSurgery).toISOString()) : "-"}</ConfirmLine>
             </ConfirmCard>
 
             {/* Payment */}

@@ -27,7 +27,7 @@ type NavEntry = TopNavItem;
 
 const ALL_NAV: NavEntry[] = [
   { href: "/dashboard",        label: "Dashboard",        icon: LayoutGrid,   permission: "dashboard.view"                               },
-  { href: "/opd",              label: "OPD",              icon: Stethoscope,  permission: "opd.view"                                     },
+  { href: "/opd",              label: "Today's Queue",    icon: Stethoscope,  permission: "opd.view"                                     },
   { href: "/appointments",     label: "Appointments",     icon: CalendarDays, permission: "appointments.view"                            },
   { href: "/follow-ups",       label: "Follow Ups",       icon: CalendarClock, permission: "followups.view"                              },
   { href: "/counselling",      label: "Counselling",      icon: ClipboardCheck, permission: "counselling.view"                          },

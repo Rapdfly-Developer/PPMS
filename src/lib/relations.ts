@@ -1,6 +1,12 @@
-// How two linked patients are related. The link is made when a patient is registered: the new
-// patient keeps what the existing patient is to them. Read from the other side the word turns
+// How two linked patients are related. The link is made when a patient is registered (the new
+// patient keeps what the existing patient is to them) or from the patient banner. Read from the other side the word turns
 // around (Parent becomes Child), so each patient shows what the other one is to them.
+
+/** Offered when linking patients: at registration and from the patient banner. */
+export const RELATIONSHIP_CHIPS = ["Brother", "Sister", "Parent", "Child", "Spouse", "Relative", "Friend", "Other"];
+
+/** Who may link patients: those who can register or edit them. */
+export const LINK_PERMS = ["patients.create", "patients.edit"];
 
 export interface RelatedPatient {
   id: string;
@@ -8,6 +14,8 @@ export interface RelatedPatient {
   name: string;
   /** What this person is to the patient being viewed; "" when not recorded. */
   relation: string;
+  /** Set for a link made from the banner, which can be removed there. */
+  linkId?: string;
 }
 
 const isMale = (sex: string | null | undefined) => /^m/i.test(sex ?? "");

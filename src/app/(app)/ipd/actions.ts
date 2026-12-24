@@ -7,6 +7,7 @@ import { codeForTestSite } from "@/lib/test-site";
 import { buildEmrCopy, isEmrCopy, noteText, withMeds, type EmrCopy } from "@/lib/ipd-emr-copy";
 import { requireAnyPermission, userCan } from "@/lib/rbac";
 import { visitRecordScope } from "@/lib/patient-access";
+import { loadAdmissionOphthal, loadDischargeInvestigations, loadLastDoctorNote } from "@/lib/discharge-record";
 import { revalidatePath } from "next/cache";
 import { EYE_NEEDED, isSurgeryEye } from "@/lib/surgery-eye";
 import { writeAudit } from "@/lib/audit";
@@ -15,11 +16,12 @@ import { sendMail } from "@/lib/mailer";
 import { consentsOf, counsellingSheetFor } from "@/lib/ipd-server";
 import { unsignedConsents, unsignedText } from "@/lib/consent-lock-state";
 import { getOwnerDoctorId } from "@/lib/role-permissions";
-import { allergyFromLine, allergyLine, latestDrugAllergy, saveDrugAllergy, syncConsentsToCounselling, syncImplantToCounselling } from "@/lib/care-sync";
+import { syncConsentsToCounselling, syncImplantToCounselling } from "@/lib/care-sync";
 import { parseExtraResults } from "@/lib/investigation-extra-results";
 import { checkOwnPassword, keepLockedConsents, withUnlock } from "@/lib/consent-lock";
 import { SUPERSEDED } from "@/lib/counselling";
 import {
+  ophthalOfNote, withLastNote, OT_DRAFT_TABS,
   ALWAYS_TABS, FREEZABLE_KEYS, TAB_COLOURS, TAB_COLOUR_CATEGORY, IPD_FORMS, attachOpen, canDischargeNow, canGoToOt, formEditable, isCustomKey, isDischargeData, logsOpen, requiredKeys, tabChoices,
   type LogEntry, WARD_TYPE_LABEL,
 } from "@/lib/ipd";
@@ -46,7 +48,9 @@ async function loadAdmission(admissionId: string, ...permissions: string[]) {
 /** Is this form frozen in OT? Patient Education and the Diet Chart are frozen apart; the ward can still add Nurse Notes. */
 async function verifiedInOt(admissionId: string, key: string, forms: { key: string; frozen: boolean }[], part?: "education" | "diet"): Promise<boolean> {
   if (key === "nurse") return false;
-  const c = await prisma.otCase.findUnique({ where: { admissionId }, select: { verified: true } });
+  const c = await prisma.otCase.findUnique({ where: { admissionId }, select: { verified: true, confirmedAt: true } });
+  // The draft is not frozen by itself: it closes with the rest at Confirm
+  if (OT_DRAFT_TABS.includes(key)) return !!c?.confirmedAt;
   const frozen = otVerified(c?.verified, forms);
   return (key === "education" ? (part ? [part] : ["education", "diet"]) : [key]).some((k) => !!frozen[k]);
 }
@@ -316,23 +320,7 @@ async function syncOut(
   const cv = admission.counsellingVisitId;
   if (key === "implant" && cv) await syncImplantToCounselling(cv, data);
   if (key === "consents" && cv) await syncConsentsToCounselling(cv, before, data);
-  if (key === "discharge" && admission.status !== "DISCHARGED") {
-    const next = typeof (data as { allergies?: unknown })?.allergies === "string" ? (data as { allergies: string }).allergies.trim() : null;
-    let prev: string | null = null;
-    try { const p = before ? JSON.parse(before) : null; prev = typeof p?.allergies === "string" ? p.allergies.trim() : null; } catch { /* unreadable */ }
-    // Only when the allergy was changed in this form (first save: against the EMR's)
-    if (next !== null && next !== prev) {
-      const user = await requireAnyPermission("ipd.edit", "ipd.discharge");
-      const scope = await visitRecordScope(user);
-      if (scope && (prev !== null || next !== allergyLine(await latestDrugAllergy(admission.visit.patientId, scope)))) {
-        const a = allergyFromLine(next);
-        await saveDrugAllergy({
-          userId: user.id, patientId: admission.visit.patientId, scope, visitIds: [admission.visitId],
-          allergies: a.allergies, nkda: a.nkda, action: "ALLERGIES_UPDATED_FROM_IPD", detail: { admissionId: admission.id },
-        });
-      }
-    }
-  }
+  // The discharge summary only shows the allergies, so saving it never changes the patient's record
 }
 
 /* ── Investigation reports (the same records as the EMR and Counselling) ── */
@@ -380,15 +368,6 @@ export async function deleteIpdInvestigationOrder(admissionId: string, orderId: 
   if (invFrozen(order.createdAt)) return { error: INV_FROZEN };
   await prisma.investigationOrder.delete({ where: { id: order.id } });
   await writeAudit(user.id, "InvestigationOrder", order.id, "DELETE", { from: "IPD" });
-  refreshReports(admissionId);
-  return {};
-}
-
-export async function updateIpdInvestigationNotes(admissionId: string, orderId: string, doctorNotes: string): Promise<Result> {
-  const { user, order } = await reportOrder(admissionId, orderId);
-  if (invFrozen(order.createdAt)) return { error: INV_FROZEN };
-  await prisma.investigationOrder.update({ where: { id: order.id }, data: { doctorNotes: doctorNotes.trim().slice(0, 2000) || null } });
-  await writeAudit(user.id, "InvestigationOrder", order.id, "UPDATE_DOCTOR_NOTES", { from: "IPD" });
   refreshReports(admissionId);
   return {};
 }
@@ -656,14 +635,28 @@ export interface NoteMedChanges {
 }
 
 /**
+ * The admission, when a doctor's note can be written: in the ward, or in OT once the operation has ended (its
+ * Post-op notes are doctor's notes too, open to those who write the OT notes).
+ */
+async function loadForNote(admissionId: string) {
+  const l = await loadAdmission(admissionId, "ipd.doctorNotes", "ot.notes");
+  const c = l.admission.status === "IN_OT"
+    ? await prisma.otCase.findUnique({ where: { admissionId }, select: { endedAt: true, abortedAt: true, eventful: true, postOpManagement: true } })
+    : null;
+  const operated = c?.endedAt && !c.abortedAt ? c : null;
+  const allowed = userCan(l.user, "ipd.doctorNotes") || (!!operated && userCan(l.user, "ot.notes"));
+  return { ...l, operated, error: !allowed ? "You do not have permission to write notes." : !operated && !logsOpen(l.admission.status) ? "Notes can't be added now." : "" };
+}
+
+/**
  * A new note starts completely fresh: the Ophthalmic and Plan tabs are empty. Only the
  * General tab is pre-filled: the chief complaint is the surgery (as in the file banner,
  * with the operated eye) and the day after surgery; the history of present illness
  * names the surgery, its date and the surgeon.
  */
 export async function getNoteSeed(admissionId: string, postOpMeds: string[]): Promise<{ copy?: EmrCopy; error?: string }> {
-  const { admission } = await loadAdmission(admissionId, "ipd.doctorNotes");
-  if (!logsOpen(admission.status)) return { error: "Notes can't be added now." };
+  const { admission, operated: fromOt, error } = await loadForNote(admissionId);
+  if (error) return { error };
   const visit = await prisma.visit.findUnique({ where: { id: admission.visitId }, select: { doctor: { select: { name: true } } } });
   const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
   // Counted from the operation itself; a Pre-op patient who is not operated yet has no post-op day
@@ -722,13 +715,15 @@ export async function getNoteSeed(admissionId: string, postOpMeds: string[]): Pr
     surgeryDate,
     surgeon,
   });
+  // Written in OT after an eventful operation: its post-op management starts the advice in the Plan
+  if (fromOt?.eventful && fromOt.postOpManagement?.trim()) copy.visit.adviseNotes = `Post-op management: ${fromOt.postOpManagement.trim()}`;
   return { copy };
 }
 
 /** Finalize and sign: saves the whole draft as one note (or overwrites `noteId`) and applies its medicine changes to the Treatment Chart. */
 export async function finalizeDoctorNote(admissionId: string, noteId: string | null, copy: EmrCopy, meds: NoteMedChanges): Promise<Result> {
-  const { user, admission } = await loadAdmission(admissionId, "ipd.doctorNotes");
-  if (!logsOpen(admission.status)) return { error: "Notes can't be added now." };
+  const { user, admission, error } = await loadForNote(admissionId);
+  if (error) return { error };
   if (!isEmrCopy(copy)) return { error: "Invalid note." };
 
   // Medicines added or stopped in the note go onto the treatment chart
@@ -843,7 +838,13 @@ export async function confirmDischarge(admissionId: string, code: string, summar
   if (!isDischargeData(summary)) return { error: "The discharge summary is incomplete." };
   if (!summary.diagnosis.trim()) return { error: "Add the diagnosis to the discharge summary." };
   // The date of discharge defaults to the day it is signed
-  summary = { ...summary, dischargeDate: new Date().toISOString() };
+  // Both eye examinations, the investigations and the latest doctor's plan are kept in the summary as they stand at signing
+  const scope = await visitRecordScope(user);
+  const lastNote = await loadLastDoctorNote(admissionId);
+  const [admissionOphthal, invList] = scope
+    ? await Promise.all([loadAdmissionOphthal(admissionId, scope), loadDischargeInvestigations(admission.patientId, scope)])
+    : [null, summary.invList];
+  summary = { ...withLastNote(summary, lastNote), remarks: undefined, dischargeDate: new Date().toISOString(), noOphthal: true, admissionOphthal, dischargeOphthal: ophthalOfNote(lastNote), invList };
 
   const now = new Date();
   await prisma.$transaction([

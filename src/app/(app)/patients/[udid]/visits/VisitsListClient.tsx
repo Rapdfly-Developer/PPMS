@@ -1,13 +1,19 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   format, startOfMonth, endOfMonth, eachDayOfInterval,
   getDay, isSameDay, addMonths, subMonths,
 } from "date-fns";
-import { ChevronLeft, ChevronRight, Building2, Clock, CheckCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Building2, Clock, CheckCheck, LogIn, LogOut, Scissors, FolderOpen } from "lucide-react";
 import { EmrViewerButton, VisitDownloadButton } from "../EmrViewerModal";
 import { VisitSummaryTabs } from "../VisitSummaryTabs";
+import { IpdSummaryCard } from "../IpdSummaryCard";
+import type { IpdNoteSummary, IpdProfileSummary } from "@/lib/ipd-profile-summary";
+import type { StayDay } from "@/lib/ipd-stay-days";
+import type { StayEvent } from "@/lib/ipd-stay-events";
 import { NO_SHOW_KIND_LABEL, type NoShowKind } from "@/lib/noShowKinds";
 import { waitingMinutes } from "@/lib/visit-durations";
 
@@ -56,6 +62,36 @@ export interface NoShowDay {
   visitId: string | null;
 }
 
+/** An IPD stay (IST days, both included): one visit from the admission to the discharge, or to today while admitted. */
+export interface IpdStay {
+  admissionId: string;
+  visitId:    string;
+  from:       string;
+  to:         string;
+  discharged: boolean;
+  /** The day the operation was performed (none while waiting, or when it was aborted). */
+  opDay:      string | null;
+  /** Where the patient was on each day. */
+  days:       StayDay[];
+  /** False without IPD access: the days then keep the OPD visit's summary. */
+  canView:    boolean;
+  /** The stay's milestones with their times, oldest first. */
+  events:     StayEvent[];
+  /** Every doctor's note, last written or edited first. */
+  notes:      IpdNoteSummary[];
+  discharge:  Extract<IpdProfileSummary, { kind: "discharge" }> | null;
+}
+
+/** The day a stay opens on: the discharge; while admitted, the day of the latest doctor's note, or the OPD visit when there is no note yet. */
+const openingDay = (s: IpdStay, visitDay: string) => {
+  if (s.discharged) return s.to;
+  const noted = s.notes[0]?.day;
+  if (noted && s.from <= noted && noted <= s.to) return noted;
+  return visitDay <= s.to ? visitDay : s.to;
+};
+
+const keyDay = (key: string, f: string) => format(new Date(`${key}T00:00:00`), f);
+
 /** An incomplete visit row, labelled by its No Show number. */
 export type IncompleteVisitRow = VisitRow & { noShowNumber: number };
 
@@ -69,14 +105,17 @@ function fmtTime(iso: string) {
 const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 function MiniCalendar({
-  visits, noShows, futureApptDates, selectedId, selectedDate, onSelect,
+  visits, noShows, futureApptDates, ipdStays, selectedId, selectedDay, selectedDate, onSelect,
 }: {
   visits: VisitRow[];
   noShows: NoShowDay[];
   futureApptDates: string[];
+  ipdStays: IpdStay[];
   selectedId: string | null;
+  /** The day picked in a visit with an IPD stay. */
+  selectedDay: string | null;
   selectedDate: string | null;
-  onSelect: (visitId: string) => void;
+  onSelect: (visitId: string, day: string) => void;
 }) {
   const anchorDate = selectedDate ?? noShows[noShows.length - 1]?.date ?? new Date().toISOString();
   const [calMonth, setCalMonth] = useState(() => startOfMonth(new Date(anchorDate)));
@@ -146,17 +185,31 @@ function MiniCalendar({
         {Array.from({ length: leadingBlanks }).map((_, i) => <div key={`b-${i}`} />)}
         {days.map((day) => {
           const key      = format(day, "yyyy-MM-dd");
-          const visitIdx = visitDateMap.get(key);
-          const hasVisit = visitIdx !== undefined;
           const dayNoShows = noShowMap.get(key) ?? [];
+          // The latest stay covering this day (ipdStays is oldest first)
+          const stay     = ipdStays.filter((s) => s.from <= key && key <= s.to).pop() ?? null;
+          const ownIdx   = visitDateMap.get(key);
+          // A separate visit or a No Show during the stay keeps its own colour, so it can still be opened
+          const ownDay   = ownIdx !== undefined ? visits[ownIdx].id !== stay?.visitId : dayNoShows.length > 0;
+          const isStay   = !!stay && !ownDay;
+          const visitIdx = isStay ? visits.findIndex((v) => v.id === stay.visitId) : ownIdx;
+          const hasVisit = visitIdx !== undefined && visitIdx >= 0;
           const isNoShow = dayNoShows.length > 0;
           const latestNoShow = dayNoShows[dayNoShows.length - 1];
           // An incomplete visit has saved EMR data — selectable to view its summary
           const openVisitId = dayNoShows.find((n) => n.visitId)?.visitId ?? null;
           const isFuture = futureSet.has(key);
-          const isSel    = hasVisit && visits[visitIdx!].id === selectedId;
+          const isSel    = hasVisit && visits[visitIdx!].id === selectedId && (!selectedDay || selectedDay === key);
           const isNoShowSel = !hasVisit && !!openVisitId && openVisitId === selectedId;
           const isToday  = isSameDay(day, today);
+
+          // The stay is one ribbon: only the admission, operation and discharge days stand out on it
+          const place    = isStay ? stay.days.find((d) => d.key === key)?.place ?? "" : "";
+          const admitted = isStay && key === stay.from;
+          const operated = isStay && key === stay.opDay;
+          const left     = isStay && stay.discharged && key === stay.to;
+          const keyDate  = admitted || operated || left;
+          const stayOpen = !!stay && stay.visitId === selectedId;
 
           let cls = "mx-auto flex flex-col items-center justify-center rounded-full transition-all duration-150 ";
           if (hasVisit || isNoShow) {
@@ -164,31 +217,64 @@ function MiniCalendar({
           } else {
             cls += "size-7 ";
           }
-          if (isSel)         cls += "bg-[var(--color-primary-700)] text-white shadow-sm";
-          else if (isNoShowSel) cls += "bg-red-500 text-white shadow-sm";
-          else if (hasVisit) cls += "bg-[var(--color-primary-100)] text-[var(--color-primary-700)] hover:bg-[var(--color-primary-200)] cursor-pointer";
+          if (isStay) {
+            cls += "relative cursor-pointer outline-blue-500 outline-offset-2 ";
+            cls += operated ? "bg-gradient-to-b from-fuchsia-500 to-fuchsia-600 text-white shadow-sm "
+              : keyDate ? "bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-sm "
+              : isSel ? "bg-white text-blue-800 shadow-md " : "text-blue-800 hover:bg-white/80 ";
+            if (isSel) cls += keyDate ? "ring-2 ring-blue-900 ring-offset-2 ring-offset-white" : "ring-2 ring-blue-500";
+          }
+          else if (isSel)    cls += "relative bg-[var(--color-primary-700)] text-white shadow-sm";
+          else if (isNoShowSel) cls += "relative bg-red-500 text-white shadow-sm";
+          else if (hasVisit) cls += "relative bg-[var(--color-primary-100)] text-[var(--color-primary-700)] hover:bg-[var(--color-primary-200)] cursor-pointer";
           else if (isFuture) cls += "bg-indigo-100 text-indigo-600 cursor-default";
-          else if (isNoShow) cls += `bg-red-100 text-red-500 ${openVisitId ? "hover:bg-red-200 cursor-pointer" : "cursor-default"}`;
+          else if (isNoShow) cls += `relative bg-red-100 text-red-500 ${openVisitId ? "hover:bg-red-200 cursor-pointer" : "cursor-default"}`;
           else               cls += "text-[var(--color-ink-300)] cursor-default";
-          if (isToday && !isSel && !isNoShowSel) cls += " ring-2 ring-[var(--color-primary-400)] ring-offset-1";
+          if (isToday && !isSel && !isNoShowSel) cls += isStay ? " ring-1 ring-inset ring-blue-400" : " ring-2 ring-[var(--color-primary-400)] ring-offset-1";
 
           return (
-            <button
+            <div
               key={key}
+              className="relative"
+            >
+            {/* The ribbon hugs the first and last day; while still admitted it fades out after today */}
+            {stay && (
+              <span
+                aria-hidden
+                className={`absolute inset-y-0 transition-colors ${
+                  key === stay.to && !stay.discharged
+                    ? `bg-gradient-to-r to-transparent ${stayOpen ? "from-blue-200" : "from-blue-100"}`
+                    : stayOpen ? "bg-blue-200" : "bg-blue-100"
+                } ${
+                  key === stay.from ? "left-[calc(50%-14px)] rounded-l-full" : getDay(day) === 0 ? "left-0 rounded-l-lg" : "left-0"
+                } ${
+                  key === stay.to && stay.discharged ? "right-[calc(50%-14px)] rounded-r-full" : getDay(day) === 6 ? "right-0 rounded-r-lg" : "right-0"
+                }`}
+              />
+            )}
+            <button
               disabled={!hasVisit && !openVisitId}
               onClick={() => {
-                if (hasVisit) onSelect(visits[visitIdx!].id);
-                else if (openVisitId) onSelect(openVisitId);
+                if (hasVisit) onSelect(visits[visitIdx!].id, key);
+                else if (openVisitId) onSelect(openVisitId, key);
               }}
               className={cls}
               title={
+                isStay && hasVisit ? `Visit #${visits[visitIdx!].visitNumber} · IPD · ${place}${operated ? " (operation performed)" : ""} · ${format(day, "dd MMM yyyy")}` :
                 hasVisit ? `Visit #${visits[visitIdx!].visitNumber} · ${format(day, "dd MMM yyyy")}` :
                 isNoShow ? dayNoShows.map((n) => `No Show #${n.number} · ${NO_SHOW_KIND_LABEL[n.kind]}`).join("\n") + (openVisitId ? "\nClick to view the summary" : "") :
                 isFuture ? "Upcoming Appointment" : undefined
               }
             >
               <span className="text-[11px] font-semibold leading-none">{format(day, "d")}</span>
-              {hasVisit && (
+              {keyDate && (
+                <span className="mt-0.5 flex items-center gap-px">
+                  {admitted && <LogIn size={8} strokeWidth={2.75} />}
+                  {operated && <Scissors size={8} strokeWidth={2.75} />}
+                  {left && <LogOut size={8} strokeWidth={2.75} />}
+                </span>
+              )}
+              {hasVisit && !isStay && (
                 <span className={`text-[8px] font-bold leading-none mt-0.5 ${isSel ? "text-white/80" : "text-[var(--color-primary-500)]"}`}>
                   #{visits[visitIdx!].visitNumber}
                 </span>
@@ -199,13 +285,22 @@ function MiniCalendar({
                 </span>
               )}
             </button>
+            </div>
           );
         })}
       </div>
 
       {/* legend */}
       <div className="flex flex-wrap gap-x-3 gap-y-1 mt-3 pt-2.5 border-t border-[var(--color-border)]">
-        <LegendDot color="bg-[var(--color-primary-300)]" label="Visit" />
+        <LegendDot color="bg-[var(--color-primary-400)]" label="Visit" />
+        {ipdStays.length > 0 && (
+          <>
+            <LegendDot color="bg-blue-200 w-4" label="IPD stay" />
+            <LegendIcon color="bg-blue-600" icon={<LogIn size={8} strokeWidth={2.75} />} label="Admitted" />
+            <LegendIcon color="bg-fuchsia-600" icon={<Scissors size={8} strokeWidth={2.75} />} label="Operation" />
+            <LegendIcon color="bg-blue-600" icon={<LogOut size={8} strokeWidth={2.75} />} label="Discharged" />
+          </>
+        )}
         <LegendDot color="bg-red-300"    label="No Show" />
         {futureApptDates.length > 0 && <LegendDot color="bg-indigo-300" label="Upcoming" />}
       </div>
@@ -213,10 +308,19 @@ function MiniCalendar({
   );
 }
 
+function LegendIcon({ color, icon, label }: { color: string; icon: React.ReactNode; label: string }) {
+  return (
+    <span className="flex items-center gap-1 text-[10px] text-[var(--color-ink-500)]">
+      <span className={`flex size-3.5 items-center justify-center rounded-full text-white ${color}`}>{icon}</span>
+      {label}
+    </span>
+  );
+}
+
 function LegendDot({ color, label }: { color: string; label: string }) {
   return (
     <span className="flex items-center gap-1.5 text-[10px] text-[var(--color-ink-500)]">
-      <span className={`size-2 rounded-full inline-block ${color}`} />
+      <span className={`h-2 min-w-2 rounded-full inline-block ${color}`} />
       {label}
     </span>
   );
@@ -329,23 +433,78 @@ function TimestampSection({ ts: raw, isWalkIn }: { ts: VisitTimestamps; isWalkIn
   );
 }
 
+/* ── IPD stay: the picked day's milestones ───────────────────────────────────── */
+const EVENT_DOT: Record<StayEvent["kind"], string> = {
+  move: "bg-blue-600", ot: "bg-fuchsia-600", note: "bg-[var(--color-primary-500)]", order: "bg-amber-500", report: "bg-emerald-600",
+};
+
+function DayTimestamps({ events }: { events: StayEvent[] }) {
+  return (
+    <div className="bg-white rounded-xl border border-[var(--color-border)] p-3">
+      <div className="flex items-center gap-1.5 mb-3">
+        <Clock size={12} className="text-[var(--color-ink-400)]" />
+        <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-ink-500)]">
+          Time Stamps
+        </span>
+      </div>
+      {events.length === 0 ? (
+        <p className="text-xs text-[var(--color-ink-500)]">Nothing was recorded on this day.</p>
+      ) : (
+        <ol className="space-y-2.5">
+          {events.map((e, i) => (
+            <li key={i} className="flex gap-2.5">
+              <span className="w-14 shrink-0 text-right text-[11px] font-bold tabular-nums leading-4 text-[var(--color-ink-800)]">{fmtTime(e.at)}</span>
+              <span className={`mt-1 size-2 shrink-0 rounded-full ${EVENT_DOT[e.kind]}`} />
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold leading-4 text-[var(--color-ink-900)]">{e.label}</span>
+                {e.detail && <span className="block break-words text-[11px] leading-4 text-[var(--color-ink-500)]">{e.detail}</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/* ── IPD stay: where the patient was on the picked day ───────────────────────── */
+function StayPlace({ stay, day }: { stay: IpdStay; day: string }) {
+  const idx = stay.days.findIndex((d) => d.key === day);
+  if (idx < 0) return null;
+  return (
+    <p className="mb-4 pb-4 border-b border-[var(--color-border)] text-caption text-[var(--color-ink-700)]">
+      <span className="font-semibold text-[var(--color-ink-900)]">{keyDay(day, "dd MMM yyyy, EEEE")}, day {idx + 1}: </span>
+      {stay.days[idx].detail}
+    </p>
+  );
+}
+
 /* ── Main component ─────────────────────────────────────────────────────────── */
 export function VisitsListClient({
-  visits, udid, initialVisitId, incompleteVisits = [], noShows = [], futureApptDates = [],
+  visits, udid, initialVisitId, returnTo, incompleteVisits = [], noShows = [], futureApptDates = [], ipdStays = [],
 }: {
   visits: VisitRow[];
   udid: string;
   initialVisitId?: string;
+  /** Where this page's own Back goes, kept while the patient file is open. */
+  returnTo: string;
   incompleteVisits?: IncompleteVisitRow[];
   noShows?: NoShowDay[];
   futureApptDates?: string[];
+  ipdStays?: IpdStay[];
 }) {
+  // Read from the address, which Open File updates, so Back returns to the visit and day that were open
+  const query = useSearchParams();
+  const queryDay = query.get("day");
   const findRow = (id: string | null | undefined) =>
     (id && (visits.find((r) => r.id === id) ?? incompleteVisits.find((r) => r.id === id))) || null;
   // Default: the requested visit, else the latest completed visit, else the latest incomplete one
   const [selectedId, setSelectedId] = useState<string | null>(
-    () => findRow(initialVisitId)?.id ?? visits[0]?.id ?? incompleteVisits[incompleteVisits.length - 1]?.id ?? null
+    () => findRow(query.get("visitId") ?? initialVisitId)?.id ?? visits[0]?.id ?? incompleteVisits[incompleteVisits.length - 1]?.id ?? null
   );
+  // The day picked in an IPD stay; until one is picked the stay follows its latest update
+  const [pickedDay, setPickedDay] = useState<string | null>(queryDay && /^\d{4}-\d{2}-\d{2}$/.test(queryDay) ? queryDay : null);
+  const pick = (id: string, day: string) => { setSelectedId(id); setPickedDay(day); };
   const v = findRow(selectedId);
 
   if (!v) {
@@ -358,9 +517,11 @@ export function VisitsListClient({
               visits={visits}
               noShows={noShows}
               futureApptDates={futureApptDates}
+              ipdStays={ipdStays}
               selectedId={null}
+              selectedDay={null}
               selectedDate={null}
-              onSelect={setSelectedId}
+              onSelect={pick}
             />
           </div>
         )}
@@ -371,6 +532,27 @@ export function VisitsListClient({
   const incomplete = incompleteVisits.find((r) => r.id === v.id) ?? null;
   const completedIdx = visits.findIndex((r) => r.id === v.id);
   const isClosed = v.status === "CLOSED";
+  const stay = ipdStays.find((s) => s.visitId === v.id) ?? null;
+  const stayDay = (key: string) => keyDay(key, "dd MMM yyyy");
+  const visitDay = format(new Date(v.date), "yyyy-MM-dd");
+  const activeDay = stay ? (pickedDay && (pickedDay === visitDay || (stay.from <= pickedDay && pickedDay <= stay.to)) ? pickedDay : openingDay(stay, visitDay)) : null;
+  const inStay = !!stay && !!activeDay && stay.from <= activeDay;
+  const onVisitDay = !inStay || activeDay === visitDay;
+  const dayPlace = inStay ? stay.days.find((d) => d.key === activeDay)?.place : undefined;
+  const dayNotes = inStay ? stay.notes.filter((n) => n.day === activeDay).sort((a, b) => b.writtenAt.localeCompare(a.writtenAt)) : [];
+  const dayDischarge = inStay && stay.discharged && activeDay === stay.to ? stay.discharge : null;
+  // On an IPD day the patient file takes the place of the EMR; the OPD visit's own day has both
+  const hereHref = `/patients/${udid}/visits?visitId=${v.id}&day=${activeDay ?? ""}&returnTo=${encodeURIComponent(returnTo)}`;
+  const fileHref = inStay && stay.canView ? `/ipd/${stay.admissionId}?returnTo=${encodeURIComponent(hereHref)}` : null;
+  const opdSummary = (
+    <VisitSummaryTabs
+      key={v.id}
+      visitId={v.id}
+      complaint={v.generalExam?.chiefComplaint ?? null}
+      diagnoses={v.diagnoses}
+      bare
+    />
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -397,7 +579,8 @@ export function VisitsListClient({
                   Visit #{v.visitNumber}
                 </span>
                 )}
-                {incomplete ? null : isClosed ? (
+                {/* The OPD status and type belong to the OPD visit's own day, IPD and the place to the days of the stay */}
+                {incomplete || !onVisitDay ? null : isClosed ? (
                   <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                     Completed
                   </span>
@@ -406,13 +589,28 @@ export function VisitsListClient({
                     In Progress
                   </span>
                 )}
-                {v.visitType && (
+                {onVisitDay && v.visitType && (
                   <span className="text-xs text-[var(--color-ink-500)]">{v.visitType}</span>
+                )}
+                {inStay && (
+                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                    IPD
+                  </span>
+                )}
+                {inStay && dayPlace && (
+                  <span className="text-xs text-[var(--color-ink-500)]">{dayPlace}</span>
                 )}
               </div>
               <p className="text-sm font-bold text-[var(--color-ink-900)] mb-1">
-                {format(new Date(v.date), "dd MMM yyyy, EEEE")}
+                {format(new Date(activeDay ? `${activeDay}T00:00:00` : v.date), "dd MMM yyyy, EEEE")}
               </p>
+              {stay && (
+                <p className="text-xs font-semibold text-blue-700 mb-1">
+                  {!stay.discharged ? `Admitted ${stayDay(stay.from)}, still in IPD`
+                    : stay.from === stay.to ? `IPD stay: ${stayDay(stay.from)}`
+                    : `IPD stay: ${stayDay(stay.from)} to ${stayDay(stay.to)}`}
+                </p>
+              )}
               {v.hospital && (
                 <div className="flex items-center gap-1.5 text-xs text-[var(--color-ink-500)]">
                   <Building2 size={11} className="text-[var(--color-ink-300)] shrink-0" />
@@ -434,24 +632,38 @@ export function VisitsListClient({
                   visits={visits}
                   noShows={noShows}
                   futureApptDates={futureApptDates}
+                  ipdStays={ipdStays}
                   selectedId={v.id}
-                  selectedDate={v.date}
-                  onSelect={setSelectedId}
+                  selectedDay={activeDay}
+                  selectedDate={activeDay ? `${activeDay}T00:00:00` : v.date}
+                  onSelect={pick}
                 />
               </div>
-              <div className="px-3 pb-3">
-                <TimestampSection ts={v.timestamps} isWalkIn={v.isWalkIn} />
+              <div className="px-3 pb-3 space-y-3">
+                {inStay && stay?.canView && <DayTimestamps events={stay.events.filter((e) => e.day === activeDay)} />}
+                {/* The OPD visit's own times belong to its day */}
+                {(!inStay || !stay?.canView || activeDay === visitDay) && <TimestampSection ts={v.timestamps} isWalkIn={v.isWalkIn} />}
               </div>
             </div>
 
             {/* Actions */}
-            <div className="px-4 py-3 border-t border-[var(--color-border)] flex items-center gap-2">
+            <div className="px-4 py-3 border-t border-[var(--color-border)] flex flex-wrap items-center gap-2">
+              {fileHref && (
+                <Link
+                  href={fileHref}
+                  onClick={() => window.history.replaceState(null, "", hereHref)}
+                  className="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-100 text-blue-700 hover:bg-blue-600 hover:text-white transition-colors"
+                >
+                  <FolderOpen size={12} />
+                  Open File
+                </Link>
+              )}
               {v.generalExam ? (
                 <>
-                  <EmrViewerButton visitId={v.id} visitNumber={v.visitNumber} udid={udid} visitDate={v.date} />
+                  {(!fileHref || activeDay === visitDay) && <EmrViewerButton visitId={v.id} visitNumber={v.visitNumber} udid={udid} visitDate={v.date} />}
                   <VisitDownloadButton visitId={v.id} udid={udid} />
                 </>
-              ) : (
+              ) : fileHref ? null : (
                 <span className="inline-flex items-center text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-[var(--color-border)] text-[var(--color-ink-400)] cursor-not-allowed">
                   No EMR
                 </span>
@@ -461,13 +673,17 @@ export function VisitsListClient({
 
           {/* ── Right panel: visit summary ───────────────────────────── */}
           <div className="flex-1 min-w-0 p-5">
-            <VisitSummaryTabs
-              key={v.id}
-              visitId={v.id}
-              complaint={v.generalExam?.chiefComplaint ?? null}
-              diagnoses={v.diagnoses}
-              bare
-            />
+            {stay && activeDay && <StayPlace stay={stay} day={activeDay} />}
+            {!inStay || !stay?.canView ? opdSummary
+              : dayDischarge ? <IpdSummaryCard key={`${v.id}-discharge`} summary={dayDischarge} bare />
+              : dayNotes.length > 0 ? (
+                <div className="space-y-6">
+                  {dayNotes.map((n) => <IpdSummaryCard key={n.id} summary={n} bare dayNote />)}
+                </div>
+              )
+              // Admitted straight from the OPD visit of the same day: that visit is the day's record
+              : activeDay === visitDay ? opdSummary
+              : <p className="text-sm text-[var(--color-ink-500)]">{stay.discharged && activeDay === stay.to ? "No discharge summary was saved for this stay." : "No doctor's note was written on this day."}</p>}
           </div>
 
         </div>

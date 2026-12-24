@@ -6,6 +6,7 @@ import { visitRecordScope } from "@/lib/patient-access";
 import { completeEducation, defaultConsents, defaultEducation, upgradeConsents, type ConsentsData, type EducationData, type FormContext } from "@/lib/ipd-forms";
 import { parseCounsellingConsents, parseCounsellingEducation, parseCounsellingImplant } from "@/lib/counselling-sheets";
 import { SUPERSEDED } from "@/lib/counselling";
+import { operatedOnFor } from "@/lib/operated-on";
 import { withDoctorTitles } from "@/lib/doctor-titles";
 
 export const SEX: Record<string, string> = { MALE: "Male", FEMALE: "Female", OTHER: "Other" };
@@ -21,7 +22,7 @@ export async function loadCounsellingPrint(visitId: string) {
       hospital: { select: { name: true, address: true, contact: true, logoUrl: true, email: true } },
       doctor: { select: { name: true, qualifications: true, specialty: true } },
       patient: { select: { id: true, name: true, udid: true, uhid: true, age: true, sex: true, mobile: true } },
-      advisedSurgeryNotes: true,
+      advisedSurgeryNotes: true, advisedSurgeryImplant: true,
       counsellingRecord: {
         select: {
           implant: true, dateOfSurgery: true, consents: true, education: true, implantDetails: true,
@@ -48,5 +49,5 @@ export async function loadCounsellingPrint(visitId: string) {
   const consents: ConsentsData = upgradeConsents(parseCounsellingConsents(rec?.consents) ?? defaultConsents(ctx), ctx);
   const education: EducationData = completeEducation(parseCounsellingEducation(rec?.education) ?? defaultEducation(ctx), ctx);
   const implantDetails = parseCounsellingImplant(rec?.implantDetails);
-  return { v, pid, ctx, consents, education, implantDetails };
+  return { v, pid, ctx, consents, education, implantDetails, operatedOn: await operatedOnFor(visitId) };
 }

@@ -183,10 +183,20 @@
   font-weight: 500;
 }
 
-.clinical-surgery-chip-dark {
-  color: #DCEDFF;
-  background: rgba(96, 165, 250, 0.22);
-  border-color: rgba(147, 197, 253, 0.45);
+/* The surgery in the teal patient banners: a heading, no box. Bold white name,
+   the eye in bright mint, the implant and anaesthesia lighter. */
+.clinical-surgery-banner {
+  color: #FFFFFF;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.clinical-surgery-banner-eye {
+  color: #7DF5DC;
+  font-weight: 800;
+}
+.clinical-surgery-banner-more {
+  color: #CFEFEA;
+  font-size: 0.85em;
   font-weight: 500;
 }
 
@@ -308,6 +318,73 @@
   --text-base:       calc(1rem + 2px);
   --text-lg:         calc(1.125rem + 2px);
 }
+
+/* Compact investigation cards: the same small sizes everywhere, also inside a
+   summary (kept after .summary-text). */
+.inv-compact {
+  --text-caption: 0.75rem;
+  --text-xs:      0.75rem;
+  --text-label:   0.8125rem;
+  --text-sm:      0.8125rem;
+}
+@media (min-width: 1920px) { .inv-compact { --text-caption: 13px; --text-xs: 13px; --text-label: 14px; --text-sm: 14px; } }
+@media (min-width: 2560px) { .inv-compact { --text-caption: 14px; --text-xs: 14px; --text-label: 15px; --text-sm: 15px; } }
+@media (min-width: 3840px) { .inv-compact { --text-caption: 15px; --text-xs: 15px; --text-label: 16px; --text-sm: 16px; } }
+
+/* The OT and IPD files: one panel, no boxes inside it. The forms are shared
+   with Counselling, so their cards carry flat-* names that only act inside .ot-flat:
+   a section opens with a soft teal band that fades out, and list rows are set
+   apart by alternating tints instead of frames. */
+.ot-flat {
+  border-color: color-mix(in srgb, var(--color-primary-600) 16%, var(--color-border));
+  box-shadow: 0 18px 40px -28px rgba(15, 118, 110, 0.45), 0 1px 2px rgba(20, 36, 43, 0.04);
+}
+.ot-flat .flat-box {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ot-flat * + .flat-box { margin-top: 1.125rem; }
+.ot-flat .flat-head,
+.ot-flat .surface-card .flat-block-head {
+  height: auto;
+  border: 0;
+  border-radius: 10px;
+  padding: 0.4375rem 0.75rem;
+  background: linear-gradient(90deg, #DDF5F0 0%, #EFFAF8 45%, rgba(240, 253, 250, 0) 100%);
+}
+.ot-flat .surface-card .flat-block-head { margin-bottom: 0.5rem; color: var(--color-primary-700); }
+.ot-flat .surface-card .flat-block-head > * { color: var(--color-primary-800); }
+.ot-flat .flat-head[data-tone="ok"] { background: linear-gradient(90deg, #D6F5E3 0%, #EDFBF3 45%, rgba(236, 253, 245, 0) 100%); }
+.ot-flat .flat-head[data-tone="warn"] { background: linear-gradient(90deg, #FDEFC8 0%, #FFF9E8 45%, rgba(255, 251, 235, 0) 100%); }
+.ot-flat .flat-body { padding: 0.75rem 0.75rem 0.25rem; }
+.ot-flat .flat-pad { padding-inline: 0.75rem; }
+.ot-flat .flat-box .flat-box.flat-pad { padding-inline: 0; }
+.ot-flat .flat-tint,
+.ot-flat .flat-box .flat-box.flat-tint { padding: 0.75rem; border-radius: 12px; background: #F4F9F9; }
+.ot-flat .flat-plain { background: transparent; border-radius: 0; }
+.ot-flat .flat-row .flat-pad { padding-inline: 0; }
+.ot-flat .flat-tray { width: fit-content; max-width: 100%; border: 0; border-radius: 14px; background: #EAF4F3; padding: 0.25rem; }
+.ot-flat .flat-list { gap: 0.125rem; }
+.ot-flat .flat-list > * { margin-block: 0; }
+.ot-flat .flat-row {
+  overflow: visible;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  padding: 0.5rem 0.75rem;
+  transition: background-color 150ms ease;
+}
+.ot-flat .flat-list > .flat-row:nth-child(odd),
+.ot-flat .flat-list > :nth-child(odd) > .flat-row { background: #F6FAFA; }
+.ot-flat .flat-list > .flat-row:hover,
+.ot-flat .flat-list > * > .flat-row:hover { background: #EAF7F5; }
+.ot-flat .flat-list > :nth-child(n) > .flat-row.flat-done { background: linear-gradient(90deg, #DFF7EA 0%, #F1FCF6 60%, #F8FDFB 100%); }
+/* The read-only overview inside the panel */
+.ot-flat .summary-text.surface-card { border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 0; }
 
 /* ── Layout utilities ──────────────────────────────────────────────────────
    Deliberately two utilities rather than one combined container. The page

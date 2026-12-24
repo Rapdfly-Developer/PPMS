@@ -414,6 +414,22 @@ model DoctorLeave {
 // ──────────────────────────────────────────────────────────────────────────
 
 // Sex: MALE | FEMALE | OTHER
+/// Two patients linked by relationship from the patient banner. Apart from referralPatient, which is who
+/// referred the patient at registration and is counted in Analytics.
+model PatientLink {
+  id        String   @id @default(cuid())
+  patientId String
+  patient   Patient  @relation("PatientLinkOwner", fields: [patientId], references: [id], onDelete: Cascade)
+  relatedId String
+  related   Patient  @relation("PatientLinkOther", fields: [relatedId], references: [id], onDelete: Cascade)
+  relation  String   // what the related patient is to this one
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@unique([patientId, relatedId])
+  @@index([relatedId])
+}
+
 model Patient {
   id              String   @id @default(cuid())
   uhid            String?  @unique // Hospital-based ID: PPMS-{HOSPITALCODE}-NNNN (nullable for legacy)
@@ -453,6 +469,8 @@ model Patient {
   dataRightsRequests DataRightsRequest[]
   referralPatient      Patient?  @relation("PatientReferrals", fields: [referralPatientId], references: [id])
   referredPatients     Patient[] @relation("PatientReferrals")
+  links                PatientLink[] @relation("PatientLinkOwner")
+  linkedFrom           PatientLink[] @relation("PatientLinkOther")
 
   @@index([doctorId])
   @@index([registeredAtId])

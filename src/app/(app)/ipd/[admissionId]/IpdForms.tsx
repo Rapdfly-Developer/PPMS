@@ -7,7 +7,7 @@ import { useImplantAutoFill } from "@/components/ui/ImplantAutoFill";
 import { paymentLabel } from "@/lib/counselling";
 import { format } from "date-fns";
 import { MedicationEntry, type MedicationDraft } from "@/components/emr/MedicationEntry";
-import {
+import { AlertTriangle,
   BookOpen, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, GripVertical, Loader2, Plus, Printer, RotateCcw,
   CalendarDays, Clock, Eye, FlaskConical, Minus, Pencil, Trash2, X, Utensils, Sun, Sunrise, Sunset, Moon, Pill, Droplet, History,
   OctagonX,
@@ -21,6 +21,7 @@ import { isConsentLocked } from "@/lib/consent-lock-state";
 import { lockIpdConsent, unlockIpdConsent } from "../actions";
 import { PaymentDocs } from "@/components/ui/PaymentDocs";
 import { ReportFilesMenu } from "@/components/emr/ReportFilesMenu";
+import { InvestigationNote } from "@/components/emr/InvestigationNote";
 import { parseExtraResults } from "@/lib/investigation-extra-results";
 import { implantGroup } from "@/lib/counselling";
 import { implantFieldsFor, type CounsellingImplant, type ImplantDoc } from "@/lib/counselling-sheets";
@@ -99,8 +100,8 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 
 export function Card({ title, sub, right, children, tone, collapsed, onToggle }: { title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; tone?: "warn" | "ok"; /** With onToggle the card can be opened and closed. */ collapsed?: boolean; onToggle?: () => void }) {
   return (
-    <section className={`rounded-lg border bg-white overflow-hidden ${tone === "warn" ? "border-amber-300" : tone === "ok" ? "border-emerald-300" : "border-[var(--color-border)]"}`}>
-      <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 ${collapsed ? "" : "border-b"} ${tone === "ok" ? "bg-emerald-50 border-emerald-200" : tone === "warn" ? "bg-amber-50 border-amber-200" : "bg-[var(--color-surface-sunken)]/70 border-[var(--color-border)]"}`}>
+    <section className={`flat-box rounded-lg border bg-white overflow-hidden ${tone === "warn" ? "border-amber-300" : tone === "ok" ? "border-emerald-300" : "border-[var(--color-border)]"}`}>
+      <div data-tone={tone} className={`flat-head flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 ${collapsed ? "" : "border-b"} ${tone === "ok" ? "bg-emerald-50 border-emerald-200" : tone === "warn" ? "bg-amber-50 border-amber-200" : "bg-[var(--color-surface-sunken)]/70 border-[var(--color-border)]"}`}>
         {onToggle ? (
           <button type="button" onClick={onToggle} aria-expanded={!collapsed} className="flex min-w-0 flex-1 items-center gap-2 text-left">
             <ChevronRight size={14} className={`shrink-0 text-[var(--color-ink-500)] transition-transform ${collapsed ? "" : "rotate-90"}`} />
@@ -117,7 +118,7 @@ export function Card({ title, sub, right, children, tone, collapsed, onToggle }:
         )}
         {right}
       </div>
-      {!collapsed && <div className="p-3">{children}</div>}
+      {!collapsed && <div className="flat-body p-3">{children}</div>}
     </section>
   );
 }
@@ -125,8 +126,8 @@ export function Card({ title, sub, right, children, tone, collapsed, onToggle }:
 /** Rounded card with an icon chip; used by the Education & Diet form. */
 function SoftCard({ icon, title, sub, right, children }: { icon: React.ReactNode; title: string; sub?: React.ReactNode; right?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[var(--color-border)]/70">
+    <section className="flat-box rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
+      <div className="flat-head flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[var(--color-border)]/70">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-7 h-7 shrink-0 rounded-xl flex items-center justify-center bg-gradient-to-br from-[var(--color-primary-50)] to-[var(--color-primary-100)] text-[var(--color-primary-700)]">{icon}</span>
           <div className="min-w-0">
@@ -136,7 +137,7 @@ function SoftCard({ icon, title, sub, right, children }: { icon: React.ReactNode
         </div>
         {right}
       </div>
-      <div className="px-4 py-3">{children}</div>
+      <div className="flat-body px-4 py-3">{children}</div>
     </section>
   );
 }
@@ -258,7 +259,7 @@ function useLogger(addLog: FormProps<unknown>["addLog"]) {
 
 /* ── 1. Investigation reports ──────────────────────────────────────────── */
 
-export function InvestigationsForm({ f, ordering, readOnly = false, canReport = true }: { f: FileInfo; ordering: boolean; readOnly?: boolean; canReport?: boolean }) {
+export function InvestigationsForm({ f, ordering, readOnly = false, canReport = true, canNote = false, preview = false }: { f: FileInfo; ordering: boolean; readOnly?: boolean; canReport?: boolean; /** The doctor's notes never lock, also when the form is frozen or the patient discharged. */ canNote?: boolean; /** The overview of a frozen form: the notes read as text until their pencil is clicked. */ preview?: boolean }) {
   // Every order for the patient by date, laid out like Investigations in Counselling
   const groups = useMemo(() => {
     const map = new Map<string, FileInfo["orders"]>();
@@ -269,7 +270,7 @@ export function InvestigationsForm({ f, ordering, readOnly = false, canReport = 
     return [...map.entries()];
   }, [f.orders]);
   const locked = readOnly || f.status === "DISCHARGED";
-  const box = "min-w-0 rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-sunken)]/70 px-2.5 py-1.5 text-sm leading-snug";
+  const box = "min-w-0 rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-sunken)]/70 px-2.5 py-1 text-sm leading-snug";
   const priorityTone: Record<string, string> = {
     ROUTINE: "bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]",
     URGENT: "bg-[var(--color-accent-100)] text-[var(--color-accent-600)]",
@@ -294,26 +295,26 @@ export function InvestigationsForm({ f, ordering, readOnly = false, canReport = 
     );
   }
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       {orderBar}
       {groups.map(([dateLabel, list]) => (
         <div key={dateLabel}>
-          <div className="mb-3 flex items-center gap-3">
+          <div className="mb-1.5 flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary-50)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary-700)] ring-1 ring-[var(--color-primary-100)]"><CalendarDays size={11} />{dateLabel}</span>
             <div className="h-px flex-1 bg-gradient-to-r from-[var(--color-primary-100)] to-transparent" />
           </div>
-          <div className="flex flex-col gap-3">
+          <div className="flat-list flex flex-col gap-1.5">
             {list.map((o) => {
               const inViewOf = o.notes ? o.notes.replace(/^[•·]\s*/gm, "").split(/\r?\n/).filter(Boolean).join(", ") : "";
               const orderedAt = format(new Date(o.createdAt), "dd MMM yyyy, EEE, h:mm a");
               const badge = (
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-xs font-bold text-[var(--color-primary-700)]">{o.laterality ?? ""}</span>
+                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-xs font-bold text-[var(--color-primary-700)]">{o.laterality ?? ""}</span>
               );
               const pr = o.priority ?? "ROUTINE";
-              const prPill = <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${priorityTone[pr] ?? priorityTone.ROUTINE}`}>{pr}</span>;
+              const prPill = <span className={`rounded-full px-2 py-px text-xs font-medium ${priorityTone[pr] ?? priorityTone.ROUTINE}`}>{pr}</span>;
               const nameBox = <p className="min-w-0 text-sm font-semibold leading-snug text-[var(--color-ink-900)]">{o.testName}</p>;
               const viewOfBox = <p className="min-w-0 text-sm italic leading-snug text-[var(--color-ink-600)]"><span className="text-[var(--color-ink-400)]">In view of: </span>{inViewOf}</p>;
-              const card = "rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)] transition-colors hover:border-[var(--color-primary-200)]";
+              const card = "flat-row inv-compact rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)] transition-colors hover:border-[var(--color-primary-200)]";
               if (!o.resultRef) {
                 // Report not uploaded: one bar
                 return (
@@ -335,16 +336,16 @@ export function InvestigationsForm({ f, ordering, readOnly = false, canReport = 
                 <div key={o.id} className={card}>
                   <div className="flex flex-wrap items-start gap-2 lg:flex-nowrap">
                     {badge}
-                    <div className="flex min-w-[8rem] max-w-[14rem] flex-none flex-col items-start gap-1.5">
+                    <div className="flex min-w-[8rem] max-w-[14rem] flex-none flex-col items-start gap-0.5">
                       <div className="w-full">{nameBox}</div>
                       {prPill}
                     </div>
-                    <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-1.5 overflow-hidden">
+                    <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-0.5 overflow-hidden">
                       <div className="w-full">{viewOfBox}</div>
                       <span className="inline-flex items-start gap-1 text-xs text-[var(--color-ink-500)]"><Clock size={10} className="mt-0.5 shrink-0" />Ordered {orderedAt}</span>
                     </div>
-                    <div className="flex min-w-[12rem] flex-[2] flex-col items-start gap-1.5">
-                      <div className="w-full"><div className={`${box} whitespace-pre-wrap text-[var(--color-ink-700)]`}><span className="text-[var(--color-ink-400)]">Doctor&apos;s notes: </span>{o.doctorNotes ?? ""}</div></div>
+                    <div className="flex min-w-[12rem] flex-[2] flex-col items-start gap-0.5">
+                      <InvestigationNote dense quiet={preview} orderId={o.id} testName={o.testName} note={o.doctorNotes} canEdit={canNote} boxClassName={`${box} text-[var(--color-ink-700)]`} />
                       {o.resultAt && <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--color-ink-500)]"><Clock size={10} />Uploaded {format(new Date(o.resultAt), "dd MMM yyyy, EEE, h:mm a")}</span>}
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
@@ -523,15 +524,15 @@ export function ConsentsForm({ value: v, change, adopt, saveNow, editable, f }: 
         presets={prebuiltConsents(f.ctx)}
       />
       {current ? (
-        <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-[var(--color-border)]/60 bg-gradient-to-r from-[var(--color-primary-50)]/70 via-white to-white">
+        <section className="flat-box rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
+          <div className="flat-head flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-[var(--color-border)]/60 bg-gradient-to-r from-[var(--color-primary-50)]/70 via-white to-white">
             <div className="min-w-0">
               <p className="text-micro font-bold uppercase tracking-[0.16em] text-[var(--color-primary-600)]">Consent</p>
               <p className="truncate text-sm font-semibold tracking-tight text-[var(--color-ink-900)]">{current.title}</p>
             </div>
             {f.canPrint && <button type="button" disabled={busy} onClick={() => print(current)} className={btnG}><Printer size={12} /> Print</button>}
           </div>
-          <div className="px-5 py-4">
+          <div className="flat-body px-5 py-4">
             {current.signedFile
               // The uploaded signed consent replaces the wording (same as Counselling)
               ? <SignedConsentView file={current.signedFile} title={current.title} />
@@ -631,9 +632,9 @@ function VitalField({ label, kind, value, onChange, disabled }: { label: string;
 
 type CheckGroup ={ key: string; title: string; items: string[]; std: boolean };
 
-export function ChecklistForm({ value: v, change, editable, f }: FormProps<ChecklistData>) {
-  // Standard groups (minus removed groups/points) plus points added to them, other checks, and groups added on this file
-  const groups: CheckGroup[] = [
+/** Standard groups (minus removed groups/points) plus points added to them, other checks, and groups added on this file. */
+export function checklistGroups(v: ChecklistData): CheckGroup[] {
+  return [
     ...PREOP_CHECKLIST.filter((s) => !(v.removedGroups ?? []).includes(s.section)).map((s) => ({
       key: `std:${s.section}`, title: s.section, std: true,
       items: [...s.items.filter((i) => !(v.removedItems ?? []).includes(i)), ...(v.extra?.[s.section] ?? [])],
@@ -641,6 +642,10 @@ export function ChecklistForm({ value: v, change, editable, f }: FormProps<Check
     ...(v.custom.length > 0 ? [{ key: "custom", title: "Other checks", items: v.custom, std: false }] : []),
     ...(v.groups ?? []).map((g) => ({ key: `grp:${g.id}`, title: g.title, items: g.items, std: false })),
   ];
+}
+
+export function ChecklistForm({ value: v, change, editable, f }: FormProps<ChecklistData>) {
+  const groups = checklistGroups(v);
   const all = groups.flatMap((g) => g.items);
   const answered = all.filter((i) => v.answers[i]).length;
   const flagged = all.filter((i) => v.answers[i]?.value === "NO").length;
@@ -718,7 +723,7 @@ export function ChecklistForm({ value: v, change, editable, f }: FormProps<Check
 
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2.5">
+      <div className="flat-box flat-pad rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2.5">
         <div className="flex items-center justify-between text-xs font-semibold text-[var(--color-ink-600)] mb-1.5">
           <span>{answered} of {all.length} items checked</span>
           {flagged > 0 && <span className="text-red-600">{flagged} marked NO</span>}
@@ -794,7 +799,7 @@ export function ChecklistForm({ value: v, change, editable, f }: FormProps<Check
           <VitalField label="Weight (kg)" kind="weight" value={v.vitals.weight} onChange={(x) => vit("weight", x)} disabled={!editable} />
         </div>
         {/* Last oral intake: one row like the meal plan in the diet chart */}
-        <div className="mt-3 overflow-x-auto rounded-lg border border-[var(--color-border)]">
+        <div className="flat-box mt-3 overflow-x-auto rounded-lg border border-[var(--color-border)]">
           <table className="w-full min-w-[560px]">
             <tbody>
               <tr className="transition-colors hover:bg-[var(--color-primary-50)]/30">
@@ -839,7 +844,7 @@ function PillTabs<T extends string>({ tabs, value, onChange, size = "md" }: {
   tabs: { id: T; label: string; badge?: number }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm";
 }) {
   return (
-    <div className={`inline-flex flex-wrap gap-1 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/70 ${size === "sm" ? "p-1" : "p-1.5"}`}>
+    <div className={`flat-tray inline-flex flex-wrap gap-1 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/70 ${size === "sm" ? "p-1" : "p-1.5"}`}>
       {tabs.map((t) => {
         const on = t.id === value;
         return (
@@ -857,11 +862,11 @@ function PillTabs<T extends string>({ tabs, value, onChange, size = "md" }: {
 const STAGES: EduStageKey[] = ["pre", "post"];
 
 /** Pre-op / Post-op tabs, in the same style as the consent tabs (same size pills, icon chip). */
-function StageTabs({ value, onChange, labels, icon }: {
+export function StageTabs({ value, onChange, labels, icon }: {
   value: EduStageKey; onChange: (s: EduStageKey) => void; labels: Record<EduStageKey, string>; icon: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/70 p-1.5">
+    <div className="flat-tray flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/70 p-1.5">
       {STAGES.map((k) => {
         const on = k === value;
         return (
@@ -884,6 +889,9 @@ function StageTabs({ value, onChange, labels, icon }: {
  * the two parts as separate sheets (part="education" / "diet"); the IPD file
  * shows both with their own tabs.
  */
+/** The stage a file opens on: pre-op until the patient first goes to OT. */
+export const openingStage = (f: Pick<FileInfo, "ctx" | "shiftedToOtAt">): EduStageKey => (f.ctx.type === "PRE_OP" && !f.shiftedToOtAt ? "pre" : "post");
+
 export function EducationForm({ value: v, change, editable, canLog, addLog, log, f, planOnly = false, part, onPrint }: FormProps<EducationData> & {
   /** Counselling: the plan only, without the ward's food intake record. */
   planOnly?: boolean;
@@ -893,7 +901,7 @@ export function EducationForm({ value: v, change, editable, canLog, addLog, log,
   onPrint?: () => void;
 }) {
   const [tab, setTab] = useState<EducationPart>(part ?? "education");
-  const [stage, setStage] = useState<EduStageKey>(f.ctx.type === "PRE_OP" && !f.shiftedToOtAt ? "pre" : planOnly ? "pre" : "post");
+  const [stage, setStage] = useState<EduStageKey>(planOnly ? "pre" : openingStage(f));
   const shown = part ?? tab;
   const cur = educationStage(v, stage, f.ctx);
   const setCur = (patch: Partial<EducationStage>) =>
@@ -951,7 +959,7 @@ function PointList({ points, onChange, editable, datesOf, noTick, abortedAt = -1
     setEditing(null);
   };
   return (
-    <ul className="space-y-2.5">
+    <ul className="flat-list space-y-2.5">
       {points.map((p, i) => (
         <li key={i} className="group flex items-center gap-1">
           {editing === i ? (
@@ -959,7 +967,7 @@ function PointList({ points, onChange, editable, datesOf, noTick, abortedAt = -1
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } if (e.key === "Escape") setEditing(null); }}
               className="flex-1 min-w-0 rounded-xl border border-[var(--color-primary-300)] bg-white px-3.5 py-2 text-[13px] leading-snug text-[var(--color-ink-800)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-200)]" />
           ) : (
-            <div className={`flex-1 min-w-0 flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-[13px] leading-snug transition-colors ${abortedAt >= 0 ? abortedRow(i, abortedAt) : p.done ? "border-emerald-200 bg-emerald-50/60 text-[var(--color-ink-800)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-700)] hover:border-[var(--color-primary-200)]"}`}>
+            <div className={`${abortedAt >= 0 ? "" : p.done ? "flat-row flat-done" : "flat-row"} flex-1 min-w-0 flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-[13px] leading-snug transition-colors ${abortedAt >= 0 ? abortedRow(i, abortedAt) : p.done ? "border-emerald-200 bg-emerald-50/60 text-[var(--color-ink-800)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-700)] hover:border-[var(--color-primary-200)]"}`}>
               {/* Only the circle ticks the point */}
               {!noTick && <button type="button" role="checkbox" aria-checked={p.done} aria-label={`Point ${i + 1} explained`} disabled={!editable}
                 onClick={() => onChange(points.map((x, j) => (j === i ? { ...x, done: !x.done } : x)))}
@@ -1082,7 +1090,7 @@ export function ExplainPanel({ value, onChange, editable, noteChips = EDU_NOTE_C
 }) {
   const v = { explainedTo: value.explainedTo ?? "", language: value.language ?? "", teachBack: !!value.teachBack, notes: value.notes ?? "" };
   return (
-      <div className={`${className} rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/40 px-3 py-2.5 space-y-2.5`}>
+      <div className={`flat-box flat-pad flat-tint ${className} rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-surface-sunken)]/40 px-3 py-2.5 space-y-2.5`}>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <div className="flex items-center gap-2">
             <span className={miniLbl}>Explained to</span>
@@ -1142,9 +1150,9 @@ function EducationStageEditor({ stage, s, set, editable, f, onPrint }: {
   const stageText = stage === "pre" ? "Pre-op patient education" : "Post-op patient education";
 
   return (
-    <section className="rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
+    <section className="flat-box rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
       {/* Heading: the set's name, with how many points are explained on the right */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--color-border)]/70">
+      <div className="flat-head flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--color-border)]/70">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-7 h-7 shrink-0 rounded-xl flex items-center justify-center bg-gradient-to-br from-[var(--color-primary-50)] to-[var(--color-primary-100)] text-[var(--color-primary-700)]"><BookOpen size={14} /></span>
           <div className="min-w-0">
@@ -1172,15 +1180,15 @@ function EducationStageEditor({ stage, s, set, editable, f, onPrint }: {
         </div>
       </div>
 
-      <div className="px-4 py-4">
+      <div className="flat-body px-4 py-4">
         <PointList points={s.points} onChange={(points) => set({ points })} editable={editable} datesOf={(t) => pointWithDates(stage, t, f.ctx.surgeryDate)} />
 
         {/* Medicines sit in the list after the points, numbered on and set apart in violet */}
         {meds.length > 0 && (
-          <ul className="mt-2.5 space-y-2.5">
+          <ul className="flat-list mt-2.5 space-y-2.5">
             {meds.map((m, mi) => (
               <li key={m.id} className="group flex items-center gap-1">
-                <div className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-[13px] leading-snug text-[var(--color-ink-800)] transition-colors ${m.done ? "border-violet-300 bg-violet-100/70" : "border-violet-200 bg-violet-50/70"}`}>
+                <div className={`flat-row ${m.done ? "flat-done" : ""} flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-[13px] leading-snug text-[var(--color-ink-800)] transition-colors ${m.done ? "border-violet-300 bg-violet-100/70" : "border-violet-200 bg-violet-50/70"}`}>
                   <button type="button" role="checkbox" aria-checked={!!m.done} aria-label={`Medicine ${s.points.length + mi + 1} explained`} disabled={!editable}
                     onClick={() => set({ meds: meds.map((x) => (x.id === m.id ? { ...x, done: !x.done } : x)) })}
                     className={`-m-1 grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full ${editable ? "cursor-pointer" : "cursor-default"}`}>
@@ -1364,10 +1372,10 @@ function DietStageEditor({ stage, s, set, editable, canLog, addLog, log, planOnl
           </div>
         )}
       {/* The meal plan is a card that starts closed; its header opens it */}
-      <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
+      <div className="flat-box overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
       <div role="button" tabIndex={0} aria-expanded={planOpen} onClick={() => setPlanOpen((o) => !o)}
         onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setPlanOpen((o) => !o); } }}
-        className="flex cursor-pointer select-none items-center gap-2.5 px-4 py-2.5 hover:bg-[var(--color-primary-50)]/30">
+        className="flat-head flex cursor-pointer select-none items-center gap-2.5 px-4 py-2.5 hover:bg-[var(--color-primary-50)]/30">
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[var(--color-primary-50)] to-[var(--color-primary-100)] text-[var(--color-primary-700)]"><Utensils size={14} /></span>
         <h3 className="text-[13px] font-semibold tracking-tight text-[var(--color-ink-900)]">Meal plan</h3>
         <span className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -1483,7 +1491,7 @@ function DietStageEditor({ stage, s, set, editable, canLog, addLog, log, planOnl
 /**
  * A row that scrolls sideways. It opens on the column marked data-today and has
  * arrow buttons, a Today button (when today is out of view), snapping, and the
- * mouse wheel scrolls it sideways.
+ * mouse wheel or a mouse drag scrolls it sideways.
  */
 type StripSync = {
   register: (el: HTMLDivElement) => () => void;
@@ -1510,12 +1518,49 @@ function ScrollStrip({ children, sync }: { children: React.ReactNode; sync: Stri
       box.scrollLeft += e.deltaY;
     };
     box.addEventListener("wheel", wheel, { passive: false });
+    // The mouse drags the row, as a finger does. A press that moved is a drag, so it never ticks the dose under it
+    let drag: { x: number; left: number; moved: boolean } | null = null;
+    let dragged = false;
+    const down = (e: PointerEvent) => {
+      dragged = false;
+      if (e.pointerType !== "mouse" || e.button !== 0 || box.scrollWidth <= box.clientWidth) return;
+      drag = { x: e.clientX, left: box.scrollLeft, moved: false };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    };
+    const move = (e: PointerEvent) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      if (!drag.moved) {
+        if (Math.abs(dx) < 5) return;
+        drag.moved = true;
+        dragged = true;
+        box.style.scrollBehavior = "auto";
+        box.style.scrollSnapType = "none";
+        box.style.cursor = "grabbing";
+      }
+      box.scrollLeft = drag.left - dx;
+    };
+    const up = () => {
+      drag = null;
+      // The row settles on the nearest day
+      box.style.scrollBehavior = "";
+      box.style.scrollSnapType = "";
+      box.style.cursor = "";
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    const click = (e: MouseEvent) => { if (dragged) { dragged = false; e.preventDefault(); e.stopPropagation(); } };
+    box.addEventListener("pointerdown", down);
+    box.addEventListener("click", click, true);
     const unregister = sync.register(box);
-    return () => { box.removeEventListener("wheel", wheel); unregister(); };
+    return () => { up(); box.removeEventListener("wheel", wheel); box.removeEventListener("pointerdown", down); box.removeEventListener("click", click, true); unregister(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
-    <div ref={ref} data-strip="1" onScroll={() => { if (ref.current) sync.onScroll(ref.current); }} className="flex min-w-0 snap-x snap-mandatory gap-1.5 overflow-x-auto scroll-smooth py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={ref} data-strip="1" onScroll={() => { if (ref.current) sync.onScroll(ref.current); }} className="flex min-w-0 cursor-grab select-none snap-x snap-mandatory gap-1.5 overflow-x-auto scroll-smooth py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {children}
     </div>
   );
@@ -1711,8 +1756,8 @@ export function TreatmentForm({ value: v, change, saveNow, editable, canLog, add
     inj: "bg-rose-100 text-rose-600",
     other: "bg-teal-100 text-teal-600",
   };
-  const shell = "overflow-hidden rounded-3xl border border-[var(--color-primary-100)] bg-white shadow-[0_2px_14px_rgba(20,120,110,0.07)]";
-  const head = "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-4 py-2.5";
+  const shell = "flat-box overflow-hidden rounded-3xl border border-[var(--color-primary-100)] bg-white shadow-[0_2px_14px_rgba(20,120,110,0.07)]";
+  const head = "flat-head flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-4 py-2.5";
 
   return (
     <div className="space-y-4">
@@ -1868,9 +1913,9 @@ export function TreatmentForm({ value: v, change, saveNow, editable, canLog, add
           </div>
         </div>
 
-        <div className="p-3">
+        <div className="flat-body p-3">
           {drugs.length === 0 ? <p className="py-3 text-center text-sm italic text-[var(--color-ink-400)]">No medication orders yet.</p> : (
-            <ul className="space-y-1">
+            <ul className="flat-list space-y-1">
               {drugs.map((d, idx) => {
                 const eyeSide = eyeOf(d);
                 const eyeTint = EYE_TINTS[eyeSide] ?? TINTS[4];
@@ -1880,7 +1925,7 @@ export function TreatmentForm({ value: v, change, saveNow, editable, canLog, add
                 const slots = scheduleFor(d.frequency);
                 const sos = doses.filter((e) => e.meta?.drugId === d.id && e.meta?.slot === "SOS" && e.meta?.date === today);
                 return (
-                  <li key={d.id} onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd} className={`grid items-center gap-x-4 gap-y-1 rounded-2xl px-3 py-1.5 ring-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_auto] ring-[var(--color-border)] transition ${d.stopped ? "bg-[var(--color-surface-sunken)]/70" : "bg-white"}`}>
+                  <li key={d.id} onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd} className={`flat-row grid items-center gap-x-4 gap-y-1 rounded-2xl px-3 py-1.5 ring-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_auto] ring-[var(--color-border)] transition ${d.stopped ? "bg-[var(--color-surface-sunken)]/70" : "bg-white"}`}>
                     <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                       <span className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-xl ${d.stopped ? "bg-[var(--color-ink-100)] text-[var(--color-ink-400)]" : tint.avatar}`}>
@@ -1958,15 +2003,15 @@ export function TreatmentForm({ value: v, change, saveNow, editable, canLog, add
                                       const g = givenOn(d.id, x, k);
                                       const open = !d.stopped && slotOpen(d.id, k, x);
                                       return g ? (
-                                        <button key={x} type="button" disabled={!open || !canLog || pending || undoing} onClick={() => unGive(d, x, k)} title={open && canLog ? `${g.by}, ${time(g.at)} · tap to undo (editable for 24 hours from the first edit)` : `${g.by}, ${time(g.at)} · locked, 24 hours passed since the first edit`}
-                                          className="inline-flex flex-col items-center gap-px rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-500 px-2.5 py-0.5 text-[11px] font-bold leading-none text-white shadow-[0_1px_4px_rgba(16,185,129,0.35)] transition enabled:hover:scale-105 disabled:cursor-default">
+                                        <span key={x} title={open && canLog ? `${g.by}, ${time(g.at)} · tap to undo (editable for 24 hours from the first edit)` : `${g.by}, ${time(g.at)} · locked, 24 hours passed since the first edit`} className="inline-flex"><button type="button" disabled={!open || !canLog || pending || undoing} onClick={() => unGive(d, x, k)}
+                                          className="disabled:pointer-events-none inline-flex flex-col items-center gap-px rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-500 px-2.5 py-0.5 text-[11px] font-bold leading-none text-white shadow-[0_1px_4px_rgba(16,185,129,0.35)] transition enabled:hover:scale-105 disabled:cursor-default">
                                           <span className="inline-flex items-center gap-1">{slotIcon(x)}{x}</span><span className="font-medium opacity-95">✓ {time(g.at)}</span>
-                                        </button>
+                                        </button></span>
                                       ) : (
-                                        <button key={x} type="button" disabled={!open || !canLog || pending} onClick={() => give(d, x, k)} title={open ? (canLog ? "Tap when given" : "Due") : isFuture ? "Not due yet" : "Locked after 24 hours"}
-                                          className={`inline-flex items-center gap-1 rounded-full border-2 border-dashed px-2.5 py-1 text-[11px] font-bold leading-none shadow-sm transition enabled:hover:-translate-y-0.5 enabled:hover:border-emerald-300 enabled:hover:bg-emerald-50 enabled:active:scale-95 disabled:cursor-default ${open ? "border-[var(--color-ink-200)] bg-white text-[var(--color-ink-800)]" : "border-[var(--color-border)] bg-white/60 text-[var(--color-ink-400)]"}`}>
+                                        <span key={x} title={open ? (canLog ? "Tap when given" : "Due") : isFuture ? "Not due yet" : "Locked after 24 hours"} className="inline-flex"><button type="button" disabled={!open || !canLog || pending} onClick={() => give(d, x, k)}
+                                          className={`disabled:pointer-events-none inline-flex items-center gap-1 rounded-full border-2 border-dashed px-2.5 py-1 text-[11px] font-bold leading-none shadow-sm transition enabled:hover:-translate-y-0.5 enabled:hover:border-emerald-300 enabled:hover:bg-emerald-50 enabled:active:scale-95 disabled:cursor-default ${open ? "border-[var(--color-ink-200)] bg-white text-[var(--color-ink-800)]" : "border-[var(--color-border)] bg-white/60 text-[var(--color-ink-400)]"}`}>
                                           {slotIcon(x)}{x}
-                                        </button>
+                                        </button></span>
                                       );
                                     })}
                                   </div>
@@ -2004,7 +2049,7 @@ export function TreatmentForm({ value: v, change, saveNow, editable, canLog, add
               </div>
             </div>
           </div>
-          <div className="max-h-72 overflow-y-auto px-4 py-3">
+          <div className="flat-body max-h-72 overflow-y-auto px-4 py-3">
             {groups.map((g) => (
               <div key={g.label} className="mb-3 last:mb-0">
                 <p className="mb-2 inline-block rounded-full bg-[var(--color-primary-50)] px-2.5 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--color-primary-700)]">{g.label}</p>
@@ -2029,7 +2074,7 @@ export function TreatmentForm({ value: v, change, saveNow, editable, canLog, add
 
 /* ── 7. Nurse notes ────────────────────────────────────────────────────── */
 
-const VITAL_KEYS = [
+export const VITAL_KEYS = [
   { key: "bp", label: "BP", ph: "120/80" }, { key: "pulse", label: "Pulse", ph: "/min" }, { key: "temp", label: "Temp", ph: "°F" },
   { key: "spo2", label: "SpO₂", ph: "%" }, { key: "rbs", label: "RBS", ph: "mg/dL" }, { key: "pain", label: "Pain (0-10)", ph: "0-10" },
 ] as const;
@@ -2246,8 +2291,8 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
       <ErrorText text={error} />
 
       {open && canLog && (
-        <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
-          <div className="px-4 py-3">
+        <section className="flat-box overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
+          <div className="flat-pad px-4 py-3">
             <div className="mb-2 flex items-center justify-between gap-3">
               <p className={lblIn}>Vitals</p>
               <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--color-ink-700)]">
@@ -2264,7 +2309,7 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
             </div>
           </div>
 
-          <div className="space-y-2 border-t border-[var(--color-border)] px-4 py-3">
+          <div className="flat-pad space-y-2 border-t border-[var(--color-border)] px-4 py-3">
             <p className={lblIn}>Nursing note</p>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <div className={rowIn}><label className="text-[10.5px] font-semibold text-[var(--color-ink-500)]">Date &amp; time</label>
@@ -2297,13 +2342,13 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
       {entries.length === 0 && legacy.length === 0 && !open ? (
         <p className="text-sm italic text-[var(--color-ink-400)]">No nurse notes yet.</p>
       ) : (
-        <ol className="space-y-2">
+        <ol className="flat-list space-y-2">
           {entries.filter((e) => e.id !== editId).map((e) => {
             const isOpen = expanded === e.id;
             const vitals = VITAL_KEYS.filter((k) => e.vitals?.[k.key]);
             return (
-              <li key={e.id} className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--color-surface-sunken)]/70 px-3.5 py-2">
+              <li key={e.id} className="flat-row overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
+                <div className="flat-pad flat-plain flex flex-wrap items-center justify-between gap-2 bg-[var(--color-surface-sunken)]/70 px-3.5 py-2">
                   <button type="button" onClick={() => setExpanded(isOpen ? null : e.id)} aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     <ChevronRight size={14} className={`shrink-0 text-[var(--color-ink-400)] transition-transform ${isOpen ? "rotate-90" : ""}`} />
                     <span className="text-xs font-bold text-[var(--color-ink-800)]">{dayTime(e.at)}</span>
@@ -2344,7 +2389,7 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
             <>
               <li className="pt-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-400)]">Earlier entries</li>
               {[...legacy].reverse().map((e, i) => (
-                <li key={`l${i}`} className="rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2 text-xs text-[var(--color-ink-700)]">
+                <li key={`l${i}`} className="flat-row rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2 text-xs text-[var(--color-ink-700)]">
                   <span className="font-bold text-[var(--color-ink-800)]">{dayTime(e.at)}</span> <span className="text-[var(--color-ink-500)]">· {e.by}</span>
                   <p className="mt-0.5 text-sm text-[var(--color-ink-800)]">{e.text}</p>
                 </li>
@@ -2359,7 +2404,7 @@ export function NurseForm({ value: v, change, saveNow, canLog, log, f, treatment
 
 /* ── 8. Draft OT notes ─────────────────────────────────────────────────── */
 
-export function OtNotesForm({ value: v, change, adopt, editable, template, f, abortedAt = -1, abortReason }: FormProps<OtNotesData> & { template: string[]; /** The step the operation was aborted at. */ abortedAt?: number; abortReason?: string }) {
+export function OtNotesForm({ value: v, change, adopt, editable, template, f, abortedAt = -1, abortReason, eventful = false }: FormProps<OtNotesData> & { template: string[]; /** The step the operation was aborted at. */ abortedAt?: number; abortReason?: string; /** The operation was eventful: marked on Events / complications. */ eventful?: boolean }) {
   const set = (k: keyof OtNotesData, x: string) => change({ ...v, [k]: x });
   const [teamEdit, setTeamEdit] = useState(false);
   // Findings, events and instructions: three cards that open on click, with keywords for this kind of surgery
@@ -2369,6 +2414,12 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
   const [openCards, setOpenCards] = useState<Set<NoteCard>>(() => new Set(([
     v.findings ? "findings" : "", v.complications && v.complications !== "None" ? "events" : "", v.instructions ? "instructions" : "", v.abortInViewOf ? "abort" : "",
   ] as const).filter(Boolean) as NoteCard[]));
+  // Marked eventful while the notes are open: its details show without a click
+  const [wasEventful, setWasEventful] = useState(eventful);
+  if (wasEventful !== eventful) {
+    setWasEventful(eventful);
+    if (eventful) setOpenCards((cur) => new Set(cur).add("events"));
+  }
   const toggleCard = (k: NoteCard) => setOpenCards((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   // Names typed for the assistant, anaesthetist and scrub nurse join a library (kept on this device) that fills them in next time
   const assistantLib = useCustomOptions("ot_assistant", []);
@@ -2436,8 +2487,8 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
   return (
     <div className="space-y-3">
       {/* Operation details as a banner: the surgery as in the patient banner, then the team. Only the assistant, anaesthetist and scrub nurse are edited (pencil). */}
-      <section className="rounded-2xl border border-[var(--color-primary-100)] bg-gradient-to-br from-[var(--color-primary-50)] via-white to-white shadow-[0_2px_14px_rgba(20,120,110,0.07)]">
-        <div className="flex items-start justify-between gap-3 px-5 pt-4">
+      <section className="flat-box rounded-2xl border border-[var(--color-primary-100)] bg-gradient-to-br from-[var(--color-primary-50)] via-white to-white shadow-[0_2px_14px_rgba(20,120,110,0.07)]">
+        <div className="flat-pad flex items-start justify-between gap-3 px-5 pt-4">
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--color-primary-700)]">Operation details</p>
           {editable && (
             <div className="flex items-center gap-1.5">
@@ -2448,7 +2499,7 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
             </div>
           )}
         </div>
-        <div className="px-5 pb-3 pt-1">
+        <div className="flat-pad px-5 pb-3 pt-1">
           {surgeryEdit === "edit" ? (
             <div className="mt-1 rounded-xl bg-white/80 p-3 ring-1 ring-amber-200">
               <div className="grid grid-cols-1 items-end gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_auto_minmax(0,1.3fr)_minmax(0,1.5fr)]">
@@ -2485,7 +2536,7 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
             </div>
           )}
         </div>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-b-2xl border-t border-[var(--color-primary-100)] bg-white/70 px-5 py-3 lg:grid-cols-4">
+        <dl className="flat-pad flat-plain grid grid-cols-2 gap-x-4 gap-y-3 rounded-b-2xl border-t border-[var(--color-primary-100)] bg-white/70 px-5 py-3 lg:grid-cols-4">
           {([
             ["Surgeon", fixed.surgeon ? (fixed.surgeon.toLowerCase().startsWith("dr") ? fixed.surgeon : `Dr. ${fixed.surgeon}`) : "", null, ""],
             ["Assistant", v.assistant, "assistant", "ot_assistant"],
@@ -2510,8 +2561,8 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
           confirmLabel="Yes, edit" onConfirm={() => setSurgeryEdit("edit")} onCancel={() => setSurgeryEdit(null)} />
       )}
       {/* Procedure steps: the same look and actions as the Patient Education points */}
-      <section className="rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)]/70 px-4 py-2.5">
+      <section className="flat-box rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
+        <div className="flat-head flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)]/70 px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--color-primary-50)] to-[var(--color-primary-100)] text-[var(--color-primary-700)]"><BookOpen size={14} /></span>
             <div className="min-w-0">
@@ -2530,7 +2581,7 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
             )}
           </div>
         </div>
-        <div className="px-4 py-4">
+        <div className="flat-body px-4 py-4">
           {v.steps.length === 0 && !editable && <p className="text-sm italic text-[var(--color-ink-400)]">No steps.</p>}
           <PointList noTick abortedAt={abortedAt} abortReason={abortReason} editable={editable} points={v.steps.map((text) => ({ text, done: false }))}
             onChange={(pts) => change({ ...v, steps: pts.map((x) => x.text) })} />
@@ -2538,7 +2589,7 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
         </div>
       </section>
       {/* Findings, events and instructions: cards like the Patient Disposition, each opens on click */}
-      <section className="rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[0_1px_2px_rgba(20,36,43,0.04)]">
+      <section className="flat-box flat-pad rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[0_1px_2px_rgba(20,36,43,0.04)]">
         <p className="mb-3 text-label font-medium text-[var(--color-ink-700)] sm:text-sm">Findings, events &amp; instructions</p>
         <div className="mb-3 flex flex-wrap gap-3">
           {([
@@ -2555,28 +2606,32 @@ export function OtNotesForm({ value: v, change, adopt, editable, template, f, ab
         </div>
         <div className="flex flex-col gap-3">
         {openCards.has("findings") && (
-          <div className="rounded-xl border border-[var(--color-border)] p-4">
+          <div className="flat-box flat-pad rounded-xl border border-[var(--color-border)] p-4">
             <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Intra-operative findings</p>
             <Area value={v.findings} onChange={(x) => set("findings", x)} disabled={!editable} rows={3} opts={{ storeKey: `ot_findings_${kw.group}`, builtIns: kw.findings }} chipsBelow />
           </div>
         )}
         {openCards.has("events") && (
-          <div className="rounded-xl border border-[var(--color-border)] p-4">
-            <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Events / complications</p>
+          <div className="flat-box flat-pad rounded-xl border border-[var(--color-border)] p-4">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <p className="text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Events / complications</p>
+              {eventful && <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900"><AlertTriangle size={11} /> Eventful</span>}
+            </div>
             <SuggestField storeKey={`ot_complications_${kw.group}`} builtIns={kw.complications} value={v.complications} onChange={(x) => set("complications", x)} disabled={!editable}>
-              {(sp) => <input {...sp} value={v.complications} disabled={!editable} onChange={(e) => set("complications", e.target.value)} className={`${inp} w-full`} />}
+              {(sp) => <textarea {...sp} value={v.complications} disabled={!editable} rows={Math.max(1, v.complications.split("\n").length)} onChange={(e) => set("complications", e.target.value)} className={`${inp} w-full resize-y`} />}
             </SuggestField>
-            {editable && <div className="mt-1.5"><ChipRow storeKey={`ot_complications_${kw.group}`} builtIns={kw.complications} isOn={(x) => v.complications === x} onPick={(x) => set("complications", x)} onRemove={() => set("complications", "")} /></div>}
+            {editable && <div className="mt-1.5"><ChipRow storeKey={`ot_complications_${kw.group}`} builtIns={kw.complications} isOn={(x) => v.complications.split("\n").some((l) => l.trim() === x)}
+              onPick={(x) => set("complications", x === "None" || /^\s*(none)?\s*$/i.test(v.complications) ? x : addLine(v.complications, x))} onRemove={(x) => set("complications", removeLine(v.complications, x))} /></div>}
           </div>
         )}
         {openCards.has("instructions") && (
-          <div className="rounded-xl border border-[var(--color-border)] p-4">
+          <div className="flat-box flat-pad rounded-xl border border-[var(--color-border)] p-4">
             <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Post-operative instructions</p>
             <Area value={v.instructions} onChange={(x) => set("instructions", x)} disabled={!editable} rows={3} opts={{ storeKey: `ot_instructions_${kw.group}`, builtIns: kw.instructions }} chipsBelow />
           </div>
         )}
         {openCards.has("abort") && (
-          <div className="rounded-xl border border-[var(--color-border)] p-4">
+          <div className="flat-box flat-pad rounded-xl border border-[var(--color-border)] p-4">
             <p className="mb-2 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">Abort</p>
             <div className="flex items-start gap-3">
               <p className="w-24 shrink-0 pt-2.5 text-caption font-semibold uppercase tracking-widest text-[var(--color-ink-400)]">In View Of</p>
@@ -2637,8 +2692,8 @@ export function PostOpForm({ value: v, change, saveNow, editable, f }: FormProps
       {editable && !draft && <button type="button" onClick={() => begin()} className={btnP}><Plus size={13} /> Add Note</button>}
 
       {draft && (
-        <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/70 px-4 py-2">
+        <section className="flat-box overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
+          <div className="flat-head flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/70 px-4 py-2">
             <span className="text-xs font-bold text-[var(--color-ink-800)]">{format(new Date(`${draft.date}T00:00:00`), "d MMM yyyy, EEE")}{draft.pod ? ` · ${draft.pod}` : ""}</span>
             <button type="button" onClick={() => setDraft((d) => (d ? { ...d, ...Object.fromEntries(POSTOP_EXAM.map((x) => [x.key, WNR])) } : d))} className={btnG}><CheckCircle2 size={12} /> Normal findings</button>
           </div>
@@ -2676,15 +2731,15 @@ export function PostOpForm({ value: v, change, saveNow, editable, f }: FormProps
       {reviews.length === 0 && !draft ? (
         <p className="text-sm italic text-[var(--color-ink-400)]">No post-operative notes yet.</p>
       ) : (
-        <ol className="space-y-2">
+        <ol className="flat-list space-y-2">
           {reviews.map((r) => {
             const isOpen = expanded === r.id;
             const exam = POSTOP_EXAM.filter((x) => r[x.key]);
             const vision = [r.vaRe && `RE ${r.vaRe}`, r.vaLe && `LE ${r.vaLe}`].filter(Boolean).join("  ·  ");
             const iop = [r.iopRe && `RE ${r.iopRe}`, r.iopLe && `LE ${r.iopLe}`].filter(Boolean).join("  ·  ");
             return (
-              <li key={r.id} className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--color-surface-sunken)]/70 px-3.5 py-2">
+              <li key={r.id} className="flat-row overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
+                <div className="flat-pad flat-plain flex flex-wrap items-center justify-between gap-2 bg-[var(--color-surface-sunken)]/70 px-3.5 py-2">
                   <button type="button" onClick={() => setExpanded(isOpen ? null : r.id)} aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     <ChevronRight size={14} className={`shrink-0 text-[var(--color-ink-400)] transition-transform ${isOpen ? "rotate-90" : ""}`} />
                     <span className="text-xs font-bold text-[var(--color-ink-800)]">{when(r)}</span>

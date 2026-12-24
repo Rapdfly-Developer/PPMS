@@ -1,3 +1,4 @@
+import { operatedOnFor, surgeryStages } from "@/lib/operated-on";
 import { loadRelatedPatients } from "@/lib/related-patients";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
@@ -103,6 +104,8 @@ export async function loadCounsellingDetail(
     laterality: visit.advisedSurgeryEye,
     anaesthesia: visit.advisedSurgeryAnaesthesia,
     surgeryNotes: visit.advisedSurgeryNotes,
+    operatedOn: await operatedOnFor(visit.id),
+    stage: (await surgeryStages([visit.id])).get(visit.id) ?? null,
     drugAllergy,
     doctorName: visit.doctor.name,
     patient: { ...visit.patient, udid: visit.patient.udid ?? visit.patient.id, related: (await loadRelatedPatients([visit.patientId])).get(visit.patientId) ?? [] },

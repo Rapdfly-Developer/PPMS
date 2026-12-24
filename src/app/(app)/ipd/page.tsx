@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { visitRecordScope } from "@/lib/patient-access";
 import { loadIpdRows } from "@/lib/inpatient-lists";
 import { IpdClient } from "./IpdClient";
+import { parsePaymentDocs } from "@/lib/counselling";
+import { parseCounsellingImplant } from "@/lib/counselling-sheets";
 import type { UpcomingRow } from "./UpcomingList";
 
 export const metadata = { title: "IPD" };
@@ -20,7 +22,7 @@ export default async function IpdPage() {
     include: {
       visit: {
         select: {
-          id: true, patientId: true, date: true, advisedSurgeryName: true, advisedSurgeryEye: true, advisedSurgeryAnaesthesia: true, advisedSurgeryDate: true,
+          id: true, patientId: true, date: true, advisedSurgeryName: true, advisedSurgeryEye: true, advisedSurgeryAnaesthesia: true, advisedSurgeryDate: true, advisedSurgeryNotes: true, advisedSurgeryImplant: true,
           patient: { select: { id: true, name: true, udid: true, uhid: true, age: true, sex: true, photoUrl: true } },
           doctor: { select: { name: true } },
           diagnoses: { select: { description: true, laterality: true }, orderBy: { createdAt: "asc" } },
@@ -45,18 +47,22 @@ export default async function IpdPage() {
       surgery: r.visit.advisedSurgeryName,
       laterality: r.visit.advisedSurgeryEye,
       anaesthesia: r.visit.advisedSurgeryAnaesthesia,
-      implant: r.implant,
+      surgeryNotes: r.visit.advisedSurgeryNotes,
+      implant: r.implant ?? r.visit.advisedSurgeryImplant,
+      implantInfo: parseCounsellingImplant(r.implantDetails),
       dateOfSurgery: (r.dateOfSurgery ?? r.visit.advisedSurgeryDate)?.toISOString() ?? null,
       paymentMode: r.paymentMode,
       paymentType: r.paymentType,
       schemeName: r.schemeName,
       policyNumber: r.policyNumber,
+      paymentDocs: parsePaymentDocs(r.paymentDocs),
       estimateAmount: r.estimateAmount != null ? Number(r.estimateAmount) : null,
       advancePaid: r.advancePaid != null ? Number(r.advancePaid) : null,
       advanceReceived: r.advanceReceived,
       investigationDetails: r.investigationDetails,
       reportsValidUntil: r.reportsValidUntil?.toISOString() ?? null,
       fitByName: r.fitByName,
+      eligible: r.eligibleForSurgery,
       fitAt: r.doctorReviewedAt?.toISOString() ?? null,
     }));
 

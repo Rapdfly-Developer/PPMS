@@ -2,12 +2,13 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { LinkPatientButton } from "@/components/ui/LinkPatientButton";
 import { RelatedPatients } from "@/components/ui/RelatedPatients";
 import type { RelatedPatient } from "@/lib/relations";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import {
-  BedDouble, Check, CheckCircle2, Circle, Lock, Camera, Plus, X, AlertTriangle, FileText,
+  BedDouble, Check, CheckCircle2, Circle, Lock, Camera, Plus, X, AlertTriangle, Eye, FileText,
   Scissors, LogOut, Loader2, Pencil, History, Stethoscope, ShieldCheck, ChevronRight, Printer, Hash, Phone, Upload, ExternalLink,
 } from "lucide-react";
 import { ComplaintChips } from "@/components/ui/ComplaintChips";
@@ -16,6 +17,7 @@ import { NoteEditor, type ChartDrug } from "./EmrCopyTabs";
 import { ActivityPanel, IPD_ACTIVITY_KINDS } from "@/components/ui/ActivityTimeline";
 import { NoteSummary } from "./NoteSummary";
 import { LibraryPrompt } from "./LibraryPrompt";
+import { useDischargeDraft } from "./useDischargeDraft";
 import { LeaveGuard, useLeaveTo, useSaveEdits, useUnsaved } from "./LeaveGuard";
 import { isEmrCopy, type EmrCopy } from "@/lib/ipd-emr-copy";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -24,8 +26,8 @@ import { setAdmissionEye } from "../../surgery-eye-actions";
 import { fileHref } from "@/lib/file-href";
 import { printInPlace } from "@/lib/print-in-place";
 import {
-  ADMISSION_TYPE_LABEL, ALWAYS_TABS, FREEZABLE_KEYS, IPD_FORMS, IPD_STATUS_LABEL, admissionTypeText, attachOpen, canDischargeNow, canGoToOt, formEditable,
-  tabChoices, tabsFor, tabColour, isCustomKey, isDischargeData, logsOpen, normalizeDischarge, type DischargeData, type IpdStatus, type LogEntry, WARD_TYPE_LABEL, wardTypeText } from "@/lib/ipd";
+  ADMISSION_TYPE_LABEL, ALWAYS_TABS, FREEZABLE_KEYS, IPD_FORMS, admissionTypeText, attachOpen, backFromAbort, ipdStatusLabel, canDischargeNow, canGoToOt, formEditable,
+  tabChoices, tabsFor, tabColour, isCustomKey, isDischargeData, logsOpen, normalizeDischarge, reopenDischarge, type AdmissionOphthal, type DischargeData, type IpdStatus, type LogEntry, WARD_TYPE_LABEL, wardTypeText } from "@/lib/ipd";
 import {
   IMPLANT_VERIFY, isV2, type ChecklistData, type ConsentsData, type EducationData, type FormContext, type ImplantData, type NurseData,
   type OtNotesData, type PostOpData, type TreatmentData,
@@ -52,6 +54,7 @@ import { useVisitSummaryState, VisitSummaryTabBody } from "../../patients/[udid]
 import { DischargeEditor, type DischargeContext } from "./DischargeEditor";
 import type { LatestVisit } from "./EmrSummaryView";
 import type { LastDoctorNote } from "@/lib/ipd";
+import { FormPreview } from "./FormPreview";
 import { ChromeTabBar, applyOrder, useSavedList, type ChromeTab } from "@/components/ui/ChromeTabBar";
 import { DischargeDocument, type DischargeHeader } from "./DischargeDocument";
 import { OtNotesView } from "./OtNotesView";
@@ -77,7 +80,7 @@ export interface FileData {
   visitOpen: boolean;
   udid: string;
   returnTo: string;
-  patient: { name: string; age: number; sex: string; id: string; mobile?: string | null; photoUrl: string | null; related?: RelatedPatient[] };
+  patient: { name: string; age: number; sex: string; id: string; mobile?: string | null; photoUrl: string | null; related?: RelatedPatient[]; /** Set when the user may link patients to this one: the patient record. */ linkId?: string | null };
   doctor: string;
   hospital: string;
   letterhead: { hospital: string; address: string | null; contact: string | null; logoUrl: string | null; doctor: string; qualifications: string | null; regNo: string | null };
@@ -98,6 +101,8 @@ export interface FileData {
   /** May order investigations, attach their reports, and open the EMR. */
   canOrder: boolean;
   canReport: boolean;
+  /** May write the doctor's notes on uploaded reports. */
+  canNote: boolean;
   canEmr: boolean;
   /** The last operation was aborted (the patient is back in the ward without it). */
   aborted: boolean;
@@ -128,6 +133,8 @@ export interface FileData {
   libraryDue: string | null;
   /** The patient's latest EMR visit (up to the discharge): the discharge summary's EMR summary. */
   latestVisit: LatestVisit | null;
+  /** The Ophthal tab at the time of admission: the discharge summary's examination. */
+  admissionOphthal: AdmissionOphthal | null;
   dischargedBy: string | null;
   dischargeNotes: string | null;
   payment: { type: string | null; mode: string | null; scheme: string | null; policy: string | null; eligibleBy: string | null; eligibleAt: string | null } | null;
@@ -144,11 +151,13 @@ export interface FileData {
   emrMeds: FileInfo["emrMeds"];
   /** Post-op medicines from the Patient Education sheet (shown in the notes copy of the EMR). */
   postOpMeds: string[];
+  /** When the operation ended (not aborted): doctor's notes from then on are post-op notes. */
+  operationEndedAt: string | null;
 }
 
 export interface CounsellingSheet {
   surgery: string; laterality: string | null; anaesthesia: string | null; surgeryNotes: string | null;
-  implant: string; dateOfSurgery: string; implantInfo: CounsellingImplant;
+  implant: string; dateOfSurgery: string; operatedOn: string | null; implantInfo: CounsellingImplant;
   payment: string; payerLabel: string; payer: string; idLabel: string; payerId: string; docs: PaymentDoc[];
   estimate: string; advance: string;
   fit: boolean; fitBy: string | null; fitAt: string | null;
@@ -169,20 +178,7 @@ const btnGhost = "inline-flex items-center gap-1.5 text-xs sm:text-sm font-mediu
 
 /* ── Small pieces ──────────────────────────────────────────────────────── */
 
-export function Modal({ title, children, onClose, wide, sheet }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean; /** Opens as a full page sheet instead of a small popup. */ sheet?: boolean }) {
-  if (sheet) {
-    return (
-      <div className="fixed inset-0 z-[200] flex flex-col bg-[var(--color-surface-sunken)]">
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] bg-white px-4 py-3 sm:px-6">
-          <p className="text-base font-bold text-[var(--color-ink-900)]">{title}</p>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-[var(--color-ink-400)] hover:bg-[var(--color-surface-sunken)]" aria-label="Close"><X size={18} /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
-          <div className="mx-auto w-full max-w-5xl rounded-2xl bg-white p-4 sm:p-6 shadow-sm border border-[var(--color-border)]">{children}</div>
-        </div>
-      </div>
-    );
-  }
+export function Modal({ title, children, onClose, wide }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean }) {
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" onClick={onClose}>
       <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" />
@@ -235,7 +231,7 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   /** Opened from the OT screen: the form follows the OT rules for editing. */
   inOt?: boolean;
   /** In OT, for every form that is not view only: its freeze there, and whether it was changed since it was unfrozen. */
-  ot?: { frozen: { by: string; at: string } | null; canToggle: boolean; edited: boolean; setEdited: (edited: boolean) => void };
+  ot?: { frozen: { by: string; at: string } | null; canToggle: boolean; /** The file is being opened: forms left open are being frozen. */ settling: boolean; /** The Draft OT Notes: edited here, but frozen only as the OT notes after the operation. */ draft: boolean; edited: boolean; setEdited: (edited: boolean) => void; /** Opened for editing now; otherwise the form shows as a preview. */ editing: boolean; setEditing: (editing: boolean) => void };
   /** Set: the heading line stays pinned at this offset while the form scrolls. */
   headTop?: number;
 }) {
@@ -256,6 +252,9 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   const tickedNotOrdered = () => Number(/(\d+) tests? selected/.exec(bodyRef.current?.textContent ?? "")?.[1] ?? 0);
   const [editSummary, setEditSummary] = useState(false);
   const [emrPrompt, setEmrPrompt] = useState(false);
+  // Draft OT Notes in the ward: the Overview button shows them as in OT, and back
+  const [overview, setOverview] = useState(false);
+  const canOverview = keyName === "otNotes" && !ot;
   // The tab's colour shows beside the form's heading
   const headDot = tabColour(d.tabColours?.[part === "diet" ? "diet" : keyName])?.dot;
   const [ordering, setOrdering] = useState(false);
@@ -273,11 +272,13 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   const frozen = ot ? !!ot.frozen : !!ward?.frozen;
   // Education and the Diet Chart stay editable after OT, but while in the ward a frozen one is locked
   const lockedByFreeze = keyName === "education" && frozen && d.status === "ADMITTED";
-  const editable = can.edit && formEditable(keyName, frozen, d.status, inOt) && !display && !lockedByFreeze;
-  const freezable = inOt ? !!ot : FREEZABLE_KEYS.includes(freezeKey);
+  // In OT a form opens as a preview: frozen, or left unfrozen earlier and not opened again yet
+  const preview = !!ot && (frozen || !ot.editing);
+  const editable = !preview && can.edit && formEditable(keyName, frozen, d.status, inOt) && !display && !lockedByFreeze;
+  const freezable = inOt ? !!ot && !ot.draft : FREEZABLE_KEYS.includes(freezeKey);
   const canFreeze = freezable && !frozen && (ot ? ot.canToggle : (can.edit && d.status === "ADMITTED"));
   const canUnfreeze = freezable && frozen && (ot ? ot.canToggle : (can.edit && d.status === "ADMITTED"));
-  const canLog = can.edit && logsOpen(d.status, keyName, inOt);
+  const canLog = !preview && can.edit && logsOpen(d.status, keyName, inOt);
   const frozenText = [fr?.frozenBy ? `Frozen by ${fr.frozenBy}` : "Frozen", fr?.frozenAt && fmtTime(fr.frozenAt)].filter(Boolean).join(" · ");
 
   // Auto-save while editing (no Save button), like the Counselling screen
@@ -340,15 +341,37 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
     if (ot) {
       const err = editable && latestValue.current !== savedValue.current ? await saveNow(latestValue.current) : undefined;
       const r = err ? { error: err } : await verifyOtForm(d.id, freezeKey);
-      if (r.error) setError(r.error); else { setError(""); ot.setEdited(false); onRefresh(); }
+      if (r.error) setError(r.error); else { setError(""); if (!preview) setJustFrozen({ row, value: latestValue.current }); setOrdering(false); ot.setEdited(false); ot.setEditing(false); onRefresh(); }
       return;
     }
     const r = await freezeForm(d.id, freezeKey, display ? undefined : value);
     if (r.error) setError(r.error); else onRefresh();
   });
-  const unfreeze = () => start(async () => {
-    const r = ot ? await unverifyOtForm(d.id, freezeKey) : await unfreezeForm(d.id, freezeKey);
-    if (r.error) setError(r.error); else onRefresh();
+  const unfreeze = () => {
+    // Marked for editing first: the preview stays while it is frozen, and the form follows it directly
+    if (ot) openForm();
+    start(async () => {
+      const r = await (ot ? unverifyOtForm(d.id, freezeKey) : unfreezeForm(d.id, freezeKey)).catch(() => ({ error: "Could not unfreeze. Check the connection and try again." }));
+      if (r.error) { setError(r.error); ot?.setEditing(false); return; }
+      onRefresh();
+    });
+  };
+  // What was just frozen, shown until the refreshed file arrives
+  const [justFrozen, setJustFrozen] = useState<{ row: FormRow | undefined; value: FormJson } | null>(null);
+  /** Open the form itself, from what is saved now. */
+  const openForm = () => {
+    savedValue.current = initial; baseline.current = initial; discarded.current = false;
+    setValue(initial); setTouched(false); setJustFrozen(null); setError("");
+    ot?.setEditing(true);
+  };
+  /** Done with the draft: save it and go back to its preview. */
+  const closeDraft = () => start(async () => {
+    const err = latestValue.current !== savedValue.current ? await saveNow(latestValue.current) : undefined;
+    if (err) { setError(err); return; }
+    setError("");
+    setJustFrozen({ row, value: latestValue.current });
+    ot?.setEditing(false);
+    onRefresh();
   });
   const noteStop = async (label: string) => {
     const r = await noteDrugStopped(d.id, label);
@@ -379,7 +402,7 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
   switch (keyName) {
     case otKey: body = <OtNotesView value={row?.data as OtNotesCopy} f={info} />; break;
     case "summary": body = <LongSummary visitId={d.visitId} complaint={d.complaint} diagnoses={d.diagnoses} />; break;
-    case "investigations": body = <InvestigationsForm f={info} ordering={ordering && !frozen} readOnly={!!ot && frozen} canReport={d.canReport} />; break;
+    case "investigations": body = <InvestigationsForm f={info} ordering={ordering && !frozen} readOnly={!!ot && frozen} canReport={d.canReport} canNote={d.canNote} />; break;
     case "counselling": body = <CounsellingSheetForm sheet={d.counsellingSheet} detail={ot && !editable ? null : d.counsellingDetail ?? null} value={value} change={change} editable={editable} me={d.me} />; break;
     case "implant": body = <ImplantForm {...props} value={value as ImplantData} change={change} saveNow={saveNow} />; break;
     case "consents": body = <ConsentsForm {...props} value={value as ConsentsData} change={change} adopt={adopt as unknown as FormProps<ConsentsData>["adopt"]} saveNow={saveNow} />; break;
@@ -419,12 +442,15 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
       body = <TextForm value={value.text ?? ""} editable={editable} onChange={(t) => change({ text: t })} rows={12} />;
   }
 
+  if (preview) body = <FormPreview keyName={keyName} part={part} value={justFrozen && justFrozen.row === row ? justFrozen.value : initial} d={d} />;
+  else if (canOverview && overview) body = <FormPreview keyName={keyName} value={value} d={d} />;
+
   return (
     <div className="flex flex-col gap-3">
       <div className={`flex flex-wrap items-center justify-between gap-2 ${headTop != null ? "sticky z-20 bg-[var(--color-surface)] py-1.5" : ""}`} style={headTop != null ? { top: headTop } : undefined}>
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="flex items-center gap-2 text-sm sm:text-base font-bold text-[var(--color-ink-900)]">{headDot && <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: headDot }} />}{title}</h2>
-          {keyName === "investigations" && d.canOrder && d.status !== "DISCHARGED" && !(ot && frozen) && (
+          {keyName === "investigations" && d.canOrder && d.status !== "DISCHARGED" && !preview && (
             <button type="button" onClick={() => setOrdering((v) => !v)}
               className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border border-[#B2DEDA] bg-[#EEF8F7] text-[#0F766E] hover:bg-[#DCF3F1] transition-colors whitespace-nowrap">
               {ordering ? <X size={13} /> : <Plus size={13} />}
@@ -433,7 +459,7 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">
-          {keyName === "checklist" && (
+          {keyName === "checklist" && !preview && (
             <div className="flex items-center gap-2">
               <label className="shrink-0 whitespace-nowrap text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Handed over to OT by</label>
               <input value={value.handedOverBy ?? ""} disabled={!editable} onChange={(e) => change({ ...value, handedOverBy: e.target.value })} placeholder={editable ? "Nurse name" : "-"}
@@ -442,6 +468,11 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
             </div>
           )}
           {editable && touched && <SaveIndicator state={saveState} />}
+          {canOverview && (
+            <button type="button" aria-pressed={overview} onClick={() => setOverview((v) => !v)} className={btnGhost}>
+              {overview ? <><FileText size={14} /> Back to notes</> : <><Eye size={14} /> Overview</>}
+            </button>
+          )}
           {otKey && d.canPrint && (
             <button type="button" onClick={() => printInPlace(`/ipd-print/${d.id}/ot-notes?key=${otKey}`)} className={btnGhost}><Printer size={14} /> Print</button>
           )}
@@ -460,7 +491,14 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
             <span className="inline-flex items-center gap-1.5 text-caption font-semibold px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-200">
               <Scissors size={12} /> From OT · {row?.frozenAt ? `saved by ${row.frozenBy} · ${fmtTime(row.frozenAt)}` : "not saved yet"}
             </span>
-          ) : !freezable ? null : canUnfreeze ? (
+          ) : ot?.draft ? (<>
+            <span className="text-caption text-[var(--color-ink-500)]">Can be frozen after the operation ends</span>
+            {!can.edit ? null : preview
+              ? <button type="button" onClick={openForm} className={btnGhost}><Pencil size={14} /> Edit</button>
+              : <button type="button" disabled={pending} onClick={closeDraft} className={btnPrimary}><Check size={14} /> Done</button>}
+          </>) : !freezable ? null : ot && preview && !frozen && (ot.settling || pending) ? (
+            <Loader2 size={15} className="animate-spin text-[var(--color-ink-400)]" aria-label="Opening the form" />
+          ) : canUnfreeze ? (
             <button type="button" disabled={pending} onClick={unfreeze} title="Click to unfreeze"
               className="inline-flex items-center gap-1.5 text-caption font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-60">
               <Lock size={12} /> {frozenText} · Unfreeze
@@ -469,10 +507,14 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
             <span className="inline-flex items-center gap-1.5 text-caption font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
               <Lock size={12} /> {frozenText}
             </span>
-          ) : canFreeze ? (
+          ) : canFreeze ? (<>
+            {preview && <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-1 text-caption font-semibold text-amber-800">Not frozen</span>}
+            {preview && can.edit && <button type="button" onClick={openForm} className={btnGhost}><Pencil size={14} /> Edit</button>}
             <button disabled={pending} onClick={() => { const n = ot && keyName === "investigations" ? tickedNotOrdered() : 0; if (n) setUnordered(n); else if (ot) freeze(); else setConfirmFreeze(true); }} className={btnPrimary}>
               <Lock size={14} /> {ot ? (ot.edited ? "Verify & freeze" : "Freeze") : display ? "Confirm & Freeze" : "Freeze"}
             </button>
+          </>) : preview && can.edit ? (
+            <button type="button" onClick={openForm} className={btnGhost}><Pencil size={14} /> Edit</button>
           ) : (
             <span className="text-caption font-semibold text-[var(--color-ink-400)]">Not frozen</span>
           )}
@@ -510,13 +552,13 @@ export function FormPanel({ d, keyName, title, display, row, freezeRow, can, onR
       )}
 
       {/* These two save each change by themselves, so a change is noticed here */}
-      {ot && !frozen && (keyName === "counselling" || keyName === "investigations")
+      {ot && !preview && (keyName === "counselling" || keyName === "investigations")
         ? <div ref={bodyRef} onInputCapture={() => ot.setEdited(true)} onChangeCapture={() => ot.setEdited(true)}
             onClickCapture={(e) => { if ((e.target as Element).closest("button:not([role=tab]):not([aria-expanded])")) ot.setEdited(true); }}>{body}</div>
         : body}
 
       <ErrorLine text={error} />
-      {!otKey && keyName !== "investigations" && <Photos d={d} keyName={keyName} list={row?.attachments ?? []} canAdd={can.edit && attachOpen(d.status)} onRefresh={onRefresh} />}
+      {!otKey && keyName !== "investigations" && <Photos d={d} keyName={keyName} list={row?.attachments ?? []} canAdd={!preview && can.edit && attachOpen(d.status)} onRefresh={onRefresh} />}
 
       {confirmFreeze && (
         <ConfirmDialog
@@ -576,7 +618,7 @@ function Photos({ d, keyName, list, canAdd, onRefresh }: { d: FileData; keyName:
     );
   }
   return (
-    <div className="rounded-xl border border-dashed border-[var(--color-border)] p-3">
+    <div className="flat-box flat-pad rounded-xl border border-dashed border-[var(--color-border)] p-3">
       <div className="flex items-center justify-between gap-2 mb-2">
         <p className={labelCls + " mb-0"}>Photos of documents</p>
         {picker}
@@ -596,12 +638,19 @@ function Photos({ d, keyName, list, canAdd, onRefresh }: { d: FileData; keyName:
 
 /* ── Doctor's notes and activity ───────────────────────────────────────── */
 
-function DoctorNotes({ d, can, openNew = false, onRefresh, onDischarge, dischargeBlock }: { d: FileData; can: Can; openNew?: boolean; onRefresh: () => void; onDischarge?: () => void; dischargeBlock?: string }) {
+export function DoctorNotes({ d, can, openNew = false, onRefresh, onDischarge, dischargeBlock, inOt = false, editing }: {
+  d: FileData; can: Can; openNew?: boolean; onRefresh: () => void; onDischarge?: () => void; dischargeBlock?: string;
+  /** The Post-op notes in OT: the same notes, only the ones written since the operation. */
+  inOt?: boolean;
+  /** Tells whether the open note has something not signed yet. */
+  editing?: React.RefObject<(() => boolean) | null>;
+}) {
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   const [editor, setEditor] = useState<{ noteId: string | null; seed: EmrCopy } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const canAdd = can.doctorNotes && logsOpen(d.status);
+  const canAdd = can.doctorNotes && (inOt || logsOpen(d.status));
+  const isPostOp = (at: string) => !!d.operationEndedAt && at >= d.operationEndedAt;
   const chart = d.forms.find((f) => f.key === "treatment");
   const chartDrugs = (Array.isArray(chart?.data?.drugs) ? chart!.data.drugs : (d.defaults.treatment as { drugs?: unknown[] } | undefined)?.drugs ?? []) as { id?: string; name: string; dose?: string; route?: string; eye?: string; frequency?: string; instructions?: string; start?: string; stopped?: boolean }[];
   const activeDrugs: ChartDrug[] = chartDrugs
@@ -609,7 +658,7 @@ function DoctorNotes({ d, can, openNew = false, onRefresh, onDischarge, discharg
     .filter((x) => !x.stopped);
 
   // Only the signed notes are listed (the EMR-style notes); plain text entries are not shown
-  const notes = d.doctorNotes.filter((n) => isEmrCopy(n.data));
+  const notes = d.doctorNotes.filter((n) => isEmrCopy(n.data) && (!inOt || isPostOp(n.at)));
   const addNote = () => start(async () => {
     const r = await getNoteSeed(d.id, d.postOpMeds);
     if (r.error || !r.copy) { setError(r.error ?? "Could not start the note."); return; }
@@ -632,31 +681,31 @@ function DoctorNotes({ d, can, openNew = false, onRefresh, onDischarge, discharg
             {pending ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />} Add Note
           </button>
         )}
-        <h2 className="flex items-center gap-2 text-sm sm:text-base font-bold text-[var(--color-ink-900)]">{tabColour(d.tabColours?.doctorNotes) && <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: tabColour(d.tabColours?.doctorNotes)?.dot }} />}Doctor&apos;s Notes</h2>
+        <h2 className="flex items-center gap-2 text-sm sm:text-base font-bold text-[var(--color-ink-900)]">{tabColour(d.tabColours?.doctorNotes) && <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: tabColour(d.tabColours?.doctorNotes)?.dot }} />}{inOt ? "Post-op Notes" : <>Doctor&apos;s Notes</>}</h2>
       </div>
       <ErrorLine text={error} />
 
       {editor && (
-        <NoteEditor key={editor.noteId ?? "new"} admissionId={d.id} udid={d.udid} patient={{ age: d.patient.age, sex: d.patient.sex }}
+        <NoteEditor editing={editing} key={editor.noteId ?? "new"} admissionId={d.id} udid={d.udid} patient={{ age: d.patient.age, sex: d.patient.sex }}
           seed={editor.seed} noteId={editor.noteId} drugs={activeDrugs} orders={d.orders as unknown as Record<string, unknown>[]} onDischarge={onDischarge} dischargeBlock={dischargeBlock} onDone={() => { setEditor(null); onRefresh(); }} />
       )}
 
       {notes.length === 0 ? (
         !editor && <p className="text-sm italic text-[var(--color-ink-400)]">No notes yet.</p>
       ) : (
-        <ol className="space-y-1.5">
+        <ol className="flat-list space-y-1.5">
           {notes.filter((n) => n.id !== editor?.noteId).map((n) => {
             const copy = isEmrCopy(n.data) ? n.data : null;
             const isOpen = open === n.id;
             const who = n.by.replace(/^Dr\.?\s*/i, "");
             return (
-              <li key={n.id} className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-                <div className="flex items-center gap-2 px-3 py-2">
+              <li key={n.id} className="flat-row overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
+                <div className="flat-pad flex items-center gap-2 px-3 py-2">
                   <button type="button" onClick={() => setOpen(isOpen ? null : n.id)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" aria-expanded={isOpen}>
                     <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--color-surface-sunken)] text-[10px] font-bold uppercase text-[var(--color-ink-600)]">{who.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] font-semibold leading-tight text-[var(--color-ink-900)]">{format(new Date(n.at), "d MMMM yyyy, EEEE")} <span className="font-normal text-[var(--color-ink-400)]">· {format(new Date(n.at), "h:mm a")}</span></span>
-                      <span className="block truncate text-[11px] leading-tight text-[var(--color-ink-400)]">Dr. {who}{n.editedAt ? ` · edited ${format(new Date(n.editedAt), "h:mm a")}` : ""}</span>
+                      <span className="block truncate text-[11px] leading-tight text-[var(--color-ink-400)]">Dr. {who}{isPostOp(n.at) ? " · Post-op" : ""}{n.editedAt ? ` · edited ${format(new Date(n.editedAt), "h:mm a")}` : ""}</span>
                     </span>
                     <ChevronRight size={14} className={`ml-auto shrink-0 text-[var(--color-ink-300)] transition-transform ${isOpen ? "rotate-90" : ""}`} />
                   </button>
@@ -798,9 +847,14 @@ function TypeDialog({ d, onClose, onDone }: { d: FileData; onClose: () => void; 
 }
 
 /** The discharge summary as a tab of the file: review it, then sign with the OTP. */
-function DischargeSheet({ d, summary, onDone }: { d: FileData; summary: DischargeData; onDone: () => void }) {
-  const [text, setText] = useState<DischargeData>(summary);
-  const [notes, setNotes] = useState("");
+function DischargeSheet({ d, summary, resumed, onKeep, onDone }: { d: FileData; summary: DischargeData; resumed: boolean; onKeep: (v: DischargeData | null) => void; onDone: () => void }) {
+  const { text: typed, setText, saveState, saveError, signWith, canClear, clear, round } = useDischargeDraft({
+    opened: summary, fresh: () => d.defaults.discharge as DischargeData, hasSaved: isDischargeData(d.forms.find((f) => f.key === "discharge")?.data), resumed, onKeep, save: (v) => saveForm(d.id, "discharge", v),
+  });
+  // What is only read from the file follows it, also when it changes while this tab is open
+  const text = reopenDischarge(typed, d.defaults.discharge as DischargeData, d.orders);
+  const notes = text.remarks ?? "";
+  const setNotes = (v: string) => setText({ ...text, remarks: v });
   const [otpSentTo, setOtpSentTo] = useState("");
   const [testCode, setTestCode] = useState("");
   const [code, setCode] = useState("");
@@ -811,25 +865,14 @@ function DischargeSheet({ d, summary, onDone }: { d: FileData; summary: Discharg
     const r = await requestDischargeOtp(d.id);
     if (r.error) setError(r.error); else { setOtpSentTo(r.email ?? "your email"); setTestCode(r.testCode ?? ""); }
   });
-  // Leaving before it is signed: Save keeps the edited summary for the next time Discharge is clicked
-  const [first] = useState(() => JSON.stringify(summary));
-  useUnsaved({
-    label: "Discharge summary",
-    hint: notes.trim() ? "Save keeps the summary unsigned; the additional notes are kept only when it is signed" : "Save keeps it unsigned",
-    dirty: () => !!notes.trim() || JSON.stringify(text) !== first,
-    save: async () => (await saveForm(d.id, "discharge", text)).error,
-  });
   const sign = () => start(async () => {
-    const r = await confirmDischarge(d.id, code, text, notes);
-    if (r.error) setError(r.error); else onDone();
+    const err = await signWith(() => confirmDischarge(d.id, code, text, notes));
+    if (err) setError(err); else onDone();
   });
   return (
     <div className="space-y-4">
-      <h2 className="text-sm sm:text-base font-bold text-[var(--color-ink-900)]">Discharge Summary</h2>
       <div className="space-y-4">
-        <div className="rounded-xl bg-[var(--color-surface-sunken)]/50 p-2">
-          <DischargeEditor value={text} onChange={setText} editable ctx={dischargeCtx(d)} />
-        </div>
+        <DischargeEditor key={round} value={text} onChange={setText} editable ctx={dischargeCtx(d)} onClear={canClear && !pending ? clear : undefined} />
         <div>
           <label className={labelCls}>Additional notes (optional)</label>
           {/* Keyword chips with "+ Custom" and a type-ahead list */}
@@ -838,8 +881,8 @@ function DischargeSheet({ d, summary, onDone }: { d: FileData; summary: Discharg
             {(sp) => <textarea {...sp} value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="e.g. insurance, billing remarks…" className={inputCls} />}
           </SuggestField>
         </div>
-        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/50 p-3 space-y-2">
-          <p className="text-sm font-semibold text-[var(--color-ink-800)]">Sign with OTP</p>
+        <div className="border-t border-[var(--color-border)] pt-3 space-y-2">
+          <p className="flex items-center gap-3 text-sm font-semibold text-[var(--color-ink-800)]">Sign with OTP <SaveIndicator state={saveState} /></p>
           {otpSentTo ? (
             <>
               <p className="text-caption text-[var(--color-ink-500)]">A 6-digit code was sent to {otpSentTo}. It expires in 5 minutes.</p>
@@ -853,7 +896,7 @@ function DischargeSheet({ d, summary, onDone }: { d: FileData; summary: Discharg
           ) : (
             <button disabled={pending || !text.diagnosis.trim()} onClick={sendOtp} title={text.diagnosis.trim() ? undefined : "Add the diagnosis first"} className={btnPrimary}>Send OTP to my email</button>
           )}
-          <ErrorLine text={error} />
+          <ErrorLine text={error || saveError} />
         </div>
       </div>
     </div>
@@ -892,6 +935,7 @@ export function dischargeHeader(d: FileData): DischargeHeader {
   return {
     ...d.letterhead, specialty: null, email: null,
     latestVisit: d.latestVisit,
+    admissionOphthal: d.admissionOphthal,
     lastNote: lastDoctorNote(d),
     patient: d.patient,
     fileNo: d.fileNo, ward: d.ward, wardType: d.wardType, floor: d.floor,
@@ -916,7 +960,8 @@ export function dischargeCtx(d: FileData): DischargeContext {
     signed: d.status === "DISCHARGED" && d.dischargedBy && d.dischargedAt ? { by: d.dischargedBy, at: discharge?.frozenAt ?? d.dischargedAt } : null,
     draft: d.defaults.discharge as DischargeData,
     canPrint: d.canPrint,
-    latestVisit: d.latestVisit,
+    file: d,
+    canNote: d.canNote,
     lastNote: lastDoctorNote(d),
     header: dischargeHeader(d),
   };
@@ -938,7 +983,7 @@ function CounsellingSheetForm({ sheet, detail, value, change, editable, me }: {
       {detail
         ? <CounsellingDetail data={detail.data} embed canEdit={detail.canEdit && editable} canFit={false} canAddInvestigations={false} canUpload={false} canViewProfile={false} />
         : <CounsellingOverview sheet="sheet" {...sheet} orders={[]} consents={[]} education={{} as EducationData} />}
-      <div className={`rounded-xl border p-3 sm:p-4 ${done === IMPLANT_VERIFY.length ? "border-emerald-200 bg-emerald-50/40" : "border-[var(--color-border)]"}`}>
+      <div className={`flat-box flat-pad rounded-xl border p-3 sm:p-4 ${done === IMPLANT_VERIFY.length ? "border-emerald-200 bg-emerald-50/40" : "border-[var(--color-border)]"}`}>
         <div className="flex items-center justify-between gap-2 mb-1">
           <p className="text-sm font-bold text-[var(--color-ink-900)]">Implant verification</p>
           <span className="text-caption font-semibold text-[var(--color-ink-500)] tabular-nums">{done} of {IMPLANT_VERIFY.length} checked</span>
@@ -971,7 +1016,9 @@ function CounsellingSheetForm({ sheet, detail, value, change, editable, me }: {
 export function PatientFile({ data: d, can, openNewNote = false }: { data: FileData; can: Can; openNewNote?: boolean }) {
   const router = useRouter();
   const refresh = () => router.refresh();
-  const fixed = tabsFor(d.type, d.fileTabs);
+  // Post-op notes are written as doctor's notes; the old tab shows only when it has entries
+  const oldPostOp = ((d.forms.find((f) => f.key === "postOpNotes")?.data as { reviews?: unknown[] } | undefined)?.reviews ?? []).length > 0;
+  const fixed = tabsFor(d.type, d.fileTabs).filter((f) => f.key !== "postOpNotes" || oldPostOp);
   const custom = d.forms.filter((f) => isCustomKey(f.key));
   const rowOf = (key: string) => d.forms.find((f) => f.key === key);
   // The discharge summary opens as a tab once Discharge is confirmed
@@ -1012,7 +1059,11 @@ export function PatientFile({ data: d, can, openNewNote = false }: { data: FileD
   const showOt = canGoToOt(d.type) && status === "ADMITTED" && can.shiftOt;
   const showDischarge = can.discharge && canDischargeNow(d.type, status);
   const savedSummary = rowOf("discharge")?.data;
-  const summaryNow = isDischargeData(savedSummary) ? normalizeDischarge(savedSummary, d.orders) : (d.defaults.discharge as DischargeData);
+  // Edits left in the summary when its tab was closed; it opens again with them
+  const [keptSummary, setKeptSummary] = useState<DischargeData | null>(null);
+  const fileSummary = d.defaults.discharge as DischargeData;
+  const earlier = keptSummary ?? savedSummary;
+  const summaryNow = isDischargeData(earlier) ? reopenDischarge(earlier, fileSummary, d.orders) : fileSummary;
 
   // Aborted in OT and back in the ward: the same button sends the patient to OT again
   const showAgain = d.aborted && status === "POST_OP" && can.shiftOt;
@@ -1127,8 +1178,8 @@ export function PatientFile({ data: d, can, openNewNote = false }: { data: FileD
                   <h2 className="text-base sm:text-lg font-bold text-white leading-tight tracking-tight">{d.patient.name}</h2>
                   <span className="text-xs font-medium text-white/60">{d.patient.age}y · {SEX_SHORT[d.patient.sex] ?? d.patient.sex}</span>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 ring-1 ring-white/20 px-2 py-0.5 text-micro font-semibold text-white">
-                    <span className={`w-1.5 h-1.5 rounded-full ${status === "IN_OT" ? "bg-violet-300" : status === "POST_OP" ? "bg-emerald-300" : status === "DISCHARGED" ? "bg-slate-300" : "bg-sky-300"}`} />
-                    {IPD_STATUS_LABEL[status] ?? status}
+                    <span className={`w-1.5 h-1.5 rounded-full ${status === "IN_OT" ? "bg-violet-300" : backFromAbort({ status, aborted: d.aborted }) ? "bg-red-300" : status === "POST_OP" ? "bg-emerald-300" : status === "DISCHARGED" ? "bg-slate-300" : "bg-sky-300"}`} />
+                    {ipdStatusLabel({ status, aborted: d.aborted })}
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-white/65">
@@ -1180,13 +1231,6 @@ export function PatientFile({ data: d, can, openNewNote = false }: { data: FileD
                     </span>
                   ) : admissionTypeText(d.type, d.typeOther)}
                 </p>
-                <p className="mt-1 text-caption text-white/70">
-                  {admissionTypeText(d.type, d.typeOther)}
-                  {can.admit && status === "ADMITTED" && (
-                    <button onClick={() => setDialog("type")} className="ml-1.5 font-semibold text-teal-100 underline-offset-2 hover:underline">Change</button>
-                  )}
-                  {d.reason && <span className="text-white/60"> · {d.reason}</span>}
-                </p>
               </div>
               {/* Soft separator: a line that fades out at both ends */}
               <div className="relative px-4 py-3 flex flex-col justify-center gap-0.5 sm:min-w-[11rem] text-caption text-white/60 before:absolute before:pointer-events-none before:top-0 before:left-4 before:right-4 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/40 before:to-transparent sm:before:left-0 sm:before:right-auto sm:before:top-3 sm:before:bottom-3 sm:before:h-auto sm:before:w-px sm:before:bg-gradient-to-b">
@@ -1203,12 +1247,18 @@ export function PatientFile({ data: d, can, openNewNote = false }: { data: FileD
             <span><BedDouble size={12} className="inline -mt-0.5 mr-1 text-teal-200" />Ward <b className="text-white">{d.ward || "-"}</b>{d.wardType ? ` (${wardTypeText(d.wardType)})` : ""}</span>
             <span>File <b className="text-white">{d.fileNo || "-"}</b></span>
             <span>Floor <b className="text-white">{d.floor || "-"}</b></span>
+            {can.admit && status === "ADMITTED" && (
+              <span><b className="text-white">{admissionTypeText(d.type, d.typeOther)}</b>
+                <button onClick={() => setDialog("type")} className="ml-1.5 font-semibold text-teal-100 underline-offset-2 hover:underline">Change</button>
+              </span>
+            )}
             {can.edit && status !== "DISCHARGED" && (
               <button onClick={() => setDialog("details")} className="inline-flex items-center gap-1 font-semibold text-teal-100 hover:underline"><Pencil size={11} /> Edit</button>
             )}
             {status === "DISCHARGED" && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-0.5 font-semibold text-emerald-100"><Lock size={11} /> File frozen after discharge</span>}
             <span className="tabular-nums">Forms frozen <b className="text-white">{frozenCount}/{required.length}</b></span>
-            <div className="ml-auto flex flex-wrap justify-end gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              {d.patient.linkId && <LinkPatientButton patientId={d.patient.linkId} name={d.patient.name} people={d.patient.related} />}
               {showOt && (
                 <button
                   disabled={!allFrozen || pending}
@@ -1278,7 +1328,7 @@ export function PatientFile({ data: d, can, openNewNote = false }: { data: FileD
             events={d.activity.map((e) => ({ at: e.at, title: e.text, detail: e.detail, by: e.by, kind: e.kind, tab: tabColour(d.tabColours?.[e.form ?? ""])?.dot ?? null }))} />
         )}
 
-        <section className={`rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 min-w-0 ${sel === items[0]?.key ? "rounded-tl-none" : ""}`}>
+        <section className={`ot-flat rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 min-w-0 ${sel === items[0]?.key ? "rounded-tl-none" : ""}`}>
           {/* Every tab opened so far stays mounted (just hidden), so what was typed in one is still there when you come back */}
           {[...seen.current].map((k) => {
             const visible = k === sel;
@@ -1294,7 +1344,7 @@ export function PatientFile({ data: d, can, openNewNote = false }: { data: FileD
             const ot = otNotes.find((f) => f.key === k);
             if (ot) return <div key={k} hidden={!visible}><FormPanel d={d} keyName={k} title={ot.title} row={ot} can={can} onRefresh={refresh} /></div>;
             if (!it) return null;
-            if (k === "discharge" && d.status !== "DISCHARGED") return <div key="discharge" hidden={!visible}><DischargeSheet d={d} summary={summaryNow} onDone={() => { setDischargeTab(false); setAskLibrary(true); refresh(); }} /></div>;
+            if (k === "discharge" && d.status !== "DISCHARGED") return <div key="discharge" hidden={!visible}><DischargeSheet d={d} summary={summaryNow} resumed={!!keptSummary} onKeep={setKeptSummary} onDone={() => { setDischargeTab(false); setAskLibrary(true); refresh(); }} /></div>;
             return (
               <div key={`${it.key}-${rowOf(freezeKeyOf(it))?.frozen ? "f" : "o"}-${d.status}${it.key === "treatment" ? `-${d.doctorNotes.map((n) => n.editedAt ?? n.at).join(",")}` : ""}`} hidden={!visible}>
                 <FormPanel d={d} keyName={it.form} title={it.title} display={it.display} row={rowOf(it.form)} freezeRow={rowOf(freezeKeyOf(it))} can={can} onRefresh={refresh} part={it.part} />

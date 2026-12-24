@@ -22,6 +22,20 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+const CELL = "border border-gray-400 px-2 py-1.5 align-top";
+
+/** Two label / value pairs on one line. */
+function PairRow({ a, b }: { a: [string, React.ReactNode]; b: [string, React.ReactNode] }) {
+  return (
+    <tr>
+      <td className={`${CELL} font-semibold w-[16%] bg-gray-50`}>{a[0]}</td>
+      <td className={`${CELL} w-[42%]`}>{a[1] || "-"}</td>
+      <td className={`${CELL} font-semibold w-[17%] bg-gray-50`}>{b[0]}</td>
+      <td className={CELL}>{b[1] || "-"}</td>
+    </tr>
+  );
+}
+
 function H2({ children }: { children: React.ReactNode }) {
   return <h2 className="mt-4 mb-1.5 text-[13px] font-bold uppercase tracking-wide break-after-avoid">{children}</h2>;
 }
@@ -37,7 +51,7 @@ export default async function CounsellingAllPrintPage({ params, searchParams }: 
 }) {
   const { visitId } = await params;
   const q = await searchParams;
-  const { v, pid, ctx, consents, education, implantDetails: imp } = await loadCounsellingPrint(visitId);
+  const { v, pid, ctx, consents, education, implantDetails: imp, operatedOn } = await loadCounsellingPrint(visitId);
   const rec = v.counsellingRecord;
   const consentIds = q.c ? (Array.isArray(q.c) ? q.c : [q.c]) : [];
   const chosenConsents = consents.items.filter((c) => consentIds.includes(c.id));
@@ -68,10 +82,14 @@ export default async function CounsellingAllPrintPage({ params, searchParams }: 
           <H2>Surgery</H2>
           <table className="w-full border-collapse text-[12px]">
             <tbody>
-              <Row label="Surgery" value={surgeryText(v.advisedSurgeryEye ? LATERALITY_LABEL[v.advisedSurgeryEye] ?? v.advisedSurgeryEye : "", v.advisedSurgeryName, v.advisedSurgeryAnaesthesia)} />
-              {v.advisedSurgeryNotes?.trim() && <Row label="Surgery notes" value={v.advisedSurgeryNotes} />}
-              <Row label="Type of implant" value={rec?.implant} />
-              <Row label="Tentative date" value={day(rec?.dateOfSurgery ?? v.advisedSurgeryDate)} />
+              <PairRow a={["Surgery", surgeryText(v.advisedSurgeryEye ? LATERALITY_LABEL[v.advisedSurgeryEye] ?? v.advisedSurgeryEye : "", v.advisedSurgeryName, null)]} b={["Anaesthesia", v.advisedSurgeryAnaesthesia]} />
+              {v.advisedSurgeryNotes?.trim() && (
+                <tr>
+                  <td className={`${CELL} font-semibold bg-gray-50`}>Surgery notes</td>
+                  <td colSpan={3} className={`${CELL} whitespace-pre-line`}>{v.advisedSurgeryNotes.trim()}</td>
+                </tr>
+              )}
+              <PairRow a={["Tentative date", day(rec?.dateOfSurgery ?? v.advisedSurgeryDate)]} b={["Date of surgery", day(operatedOn) || "Not done yet"]} />
             </tbody>
           </table>
           <H2>Implant details</H2>
@@ -79,7 +97,8 @@ export default async function CounsellingAllPrintPage({ params, searchParams }: 
             <tbody>
               {implantGroup(ctx.surgery ?? "") === "NONE" ? (
                 <Row label="Implant" value="No implant for this surgery" />
-              ) : implantGroup(ctx.surgery ?? "") !== "IOL" ? (
+              ) : <Row label="Type of implant" value={rec?.implant ?? v.advisedSurgeryImplant} />}
+              {implantGroup(ctx.surgery ?? "") === "NONE" ? null : implantGroup(ctx.surgery ?? "") !== "IOL" ? (
                 // This surgery's implant fields (glaucoma device, retina agent, buckle, donor cornea, graft, other)
                 implantFieldsFor(implantGroup(ctx.surgery ?? "")).map((f) => <Row key={f.key} label={f.label} value={imp[f.key]} />)
               ) : (<>

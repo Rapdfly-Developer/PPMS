@@ -3,6 +3,8 @@ import type { SessionUser } from "@/lib/rbac";
 import { visitRecordScope } from "@/lib/patient-access";
 import { completion, otRequiredKeys } from "@/lib/ipd";
 import { operatedAt, otLastStop, otStage, otVerified } from "@/lib/ot";
+import { reviewDayOf } from "@/lib/ipd-emr-copy";
+import { istTodayStr } from "@/lib/ist";
 import { NURSING_KEYS, nursesOf } from "@/lib/nurses";
 import type { IpdRow } from "@/app/(app)/ipd/IpdClient";
 import type { OtRow } from "@/app/(app)/ot/OtClient";
@@ -38,7 +40,7 @@ export async function loadIpdRows(user: SessionUser, todayOnly = false): Promise
     orderBy: { admittedOn: "desc" },
     include: {
       forms: { select: { key: true, frozen: true } },
-      otCase: { select: { begunAt: true, endedAt: true } },
+      otCase: { select: { begunAt: true, endedAt: true, abortedAt: true } },
       visit: {
         select: {
           finalizedAt: true,
@@ -79,10 +81,22 @@ export async function loadIpdRows(user: SessionUser, todayOnly = false): Promise
     floor: a.floor,
     fileNo: a.fileNo,
     status: a.status,
+    aborted: !!a.otCase?.abortedAt,
     inIpd: !inOt.has(a.patientId) && (a.status !== "DISCHARGED" || (!!a.libraryAt && a.libraryAt > now)),
     ...completion(a.admissionType, a.forms, a.fileTabs),
   }));
   return todayOnly ? rows.filter((r) => r.inIpd) : rows;
+}
+
+/** Today's Queue, IPD tab: the patients in IPD whose latest follow up review date in the doctor's notes is today. */
+export async function loadIpdReviewRows(user: SessionUser, today = istTodayStr()): Promise<IpdRow[]> {
+  const rows = await loadIpdRows(user, true);
+  const notes = await prisma.ipdDoctorNote.findMany({
+    where: { admissionId: { in: rows.map((r) => r.id) }, data: { not: null } },
+    orderBy: { createdAt: "desc" },
+    select: { admissionId: true, data: true },
+  });
+  return rows.filter((r) => reviewDayOf(notes.filter((n) => n.admissionId === r.id)) === today);
 }
 
 /** OT list. todayOnly = only those in OT now and the pre-op patients still in the ward (see otToday). */
@@ -111,8 +125,8 @@ export async function loadOtRows(user: SessionUser, todayOnly = false): Promise<
     },
   });
 
-  // Shown in the OT module only, until the patient is discharged
-  const nurses = await loadNurses(todayOnly ? [] : admissions.filter((a) => a.status !== "DISCHARGED"));
+  // Shown until the patient is discharged
+  const nurses = await loadNurses(admissions.filter((a) => a.status !== "DISCHARGED"));
 
   return admissions.map((a) => {
     const c = a.otCase;

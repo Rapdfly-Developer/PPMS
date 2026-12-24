@@ -14,7 +14,7 @@ import { deleteWalkInVisit, undoQueueEntry, undoPartialDispense } from "@/app/(a
 import { ComplaintChips } from "@/components/ui/ComplaintChips";
 import { TealSelect } from "@/components/ui/TealSelect";
 import type { IpdRow } from "@/app/(app)/ipd/IpdClient";
-import { otToday, type OtRow } from "@/app/(app)/ot/OtClient";
+import { otOfToday, type OtRow } from "@/app/(app)/ot/OtClient";
 import { BrowserTabs } from "@/components/ui/BrowserTabs";
 import { IpdQueue, OtQueue } from "@/app/(app)/opd/InpatientQueue";
 
@@ -454,7 +454,7 @@ export function DashboardClient({
   const moduleTabs: { key: ModuleTab; count: number }[] = [
     { key: "opd", count: totalQueue },
     ...(ipdRows ? [{ key: "ipd" as const, count: ipdRows.length }] : []),
-    ...(otRows ? [{ key: "ot" as const, count: (({ inOt, aborted, due }) => inOt.length + aborted.length + due.length)(otToday(otRows)) }] : []),
+    ...(otRows ? [{ key: "ot" as const, count: (({ inOt, aborted, due }) => inOt.length + aborted.length + due.length)(otOfToday(otRows)) }] : []),
   ];
   const activeTab: ModuleTab = moduleTabs.find((t) => t.key === pickedTab)?.key ?? "opd";
 
@@ -624,7 +624,7 @@ export function DashboardClient({
       {moduleTabs.length > 1 ? (
         <ModuleTabs tabs={moduleTabs} active={activeTab} onSelect={setPickedTab}>
           {activeTab === "ipd" ? <IpdQueue rows={ipdRows ?? []} canViewPatient={can("patients.view")} />
-            : activeTab === "ot" ? <OtQueue rows={otRows ?? []} canIpd={can("ipd.view")} canViewPatient={can("patients.view")} />
+            : activeTab === "ot" ? <OtQueue rows={otRows ?? []} canArrange={can("ot.arrange")} canIpd={can("ipd.view")} canViewPatient={can("patients.view")} />
             : opdContent}
         </ModuleTabs>
       ) : opdContent}

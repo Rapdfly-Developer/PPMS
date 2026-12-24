@@ -68,7 +68,7 @@ function InlineHead({ children }: { children: React.ReactNode }) {
 
 function SectionLabel({ icon, label }: { icon?: React.ReactNode; label: string }) {
   return (
-    <div className="flex items-center gap-1.5 mb-1">
+    <div className="flat-block-head flex items-center gap-1.5 mb-1">
       {icon}
       <span className="text-micro sm:text-micro sm:text-caption font-bold uppercase tracking-widest text-[var(--color-ink-400)]">
         {label}

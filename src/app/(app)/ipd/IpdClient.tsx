@@ -11,7 +11,7 @@ import { TealSelect } from "@/components/ui/TealSelect";
 import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { CalendarPatientRow, PatientCalendar, type MarkStyle } from "@/components/ui/PatientCalendar";
 import { fileHref } from "@/lib/file-href";
-import { ADMISSION_TYPE_LABEL, IPD_STATUS_LABEL, admissionTypeText } from "@/lib/ipd";
+import { ADMISSION_TYPE_LABEL, IPD_STATUS_LABEL, admissionTypeText, backFromAbort } from "@/lib/ipd";
 import { UpcomingList, type UpcomingRow } from "./UpcomingList";
 
 export interface IpdRow {
@@ -36,6 +36,8 @@ export interface IpdRow {
   floor: string | null;
   fileNo: string | null;
   status: string;
+  /** The last operation was aborted and not done again yet. */
+  aborted: boolean;
   /** In the ward (not in OT), or discharged and not yet in the Patient Library. */
   inIpd: boolean;
   done: number;
@@ -43,11 +45,11 @@ export interface IpdRow {
 }
 
 type Card = "TODAY" | "UPCOMING" | "DISCHARGED" | "OVERALL";
-const TABS = ["Pre-op", "Post-op", "Conservative", "Overall"] as const;
-type Tab = (typeof TABS)[number];
+export const IPD_TABS = ["Pre-op", "Post-op", "Conservative", "Overall"] as const;
+export type IpdTab = (typeof IPD_TABS)[number];
 
-const TAB_META: Record<Tab, { glyph: React.ReactNode; hint: string; icon: string; count: string }> = {
-  "Pre-op":  { glyph: <Scissors size={13} />,    hint: "Admitted for surgery, before OT",       icon: "bg-amber-100 text-amber-600",     count: "bg-amber-100 text-amber-700" },
+const TAB_META: Record<IpdTab, { glyph: React.ReactNode; hint: string; icon: string; count: string }> = {
+  "Pre-op":  { glyph: <Scissors size={13} />,    hint: "Admitted for surgery, before OT or back after an abort",       icon: "bg-amber-100 text-amber-600",     count: "bg-amber-100 text-amber-700" },
   "Post-op": { glyph: <Activity size={13} />,    hint: "Back in the ward after surgery",        icon: "bg-emerald-100 text-emerald-600", count: "bg-emerald-100 text-emerald-700" },
   "Conservative":  { glyph: <Stethoscope size={13} />, hint: "Conservative management and others",    icon: "bg-[var(--color-primary-100)] text-[var(--color-primary-700)]", count: "bg-[var(--color-primary-100)] text-[var(--color-primary-700)]" },
   "Overall":       { glyph: <Layers size={13} />,      hint: "Every patient under this card",          icon: "bg-sky-100 text-sky-600",         count: "bg-sky-100 text-sky-700" },
@@ -60,7 +62,9 @@ const day = (iso: string | null) => (iso ? format(new Date(iso), "d MMM yyyy, EE
 const VIEW_KEY = "ipd-list-view";
 
 /** Which tab a patient belongs to (Overall holds everyone). */
-function tabOf(r: IpdRow): Tab {
+export function tabOf(r: IpdRow): IpdTab {
+  // Aborted: the surgery was not done, so the patient still waits for it
+  if (r.aborted) return r.type === "PRE_OP" ? "Pre-op" : "Conservative";
   if (r.status === "POST_OP") return "Post-op";
   if (r.status === "DISCHARGED" && r.type === "PRE_OP" && r.surgeryDate) return "Post-op";
   return r.type === "PRE_OP" ? "Pre-op" : "Conservative";
@@ -147,6 +151,7 @@ function PatientCell({ r, left }: { r: IpdRow; left?: boolean }) {
           <span className="text-micro sm:text-caption text-[var(--color-ink-400)]">
             {r.patient.age}y · {SEX_SHORT[r.patient.sex] ?? r.patient.sex}{r.patient.mobile ? ` · ${r.patient.mobile}` : ""}
           </span>
+          {r.aborted && <span className="rounded-full bg-red-50 px-2 py-0.5 text-micro sm:text-caption font-semibold text-red-700 ring-1 ring-red-200">Aborted</span>}
           {!left && r.status === "DISCHARGED" && r.inIpd && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-micro sm:text-caption font-semibold text-slate-600">Discharged</span>}
         </div>
         {wardText(r) && <p className="text-caption text-[var(--color-ink-500)] mt-0.5">{wardText(r)}</p>}
@@ -159,7 +164,7 @@ function wardText(r: IpdRow) {
   return [r.ward && `Ward ${r.ward}`, r.floor && `Floor ${r.floor}`].filter(Boolean).join(" · ");
 }
 
-const profileHref = (r: IpdRow) => `/patients/${r.patient.udid}?source=ipd&returnTo=${encodeURIComponent("/ipd")}`;
+export const profileHref = (r: IpdRow, returnTo = "/ipd") => `/patients/${r.patient.udid}?source=ipd&returnTo=${encodeURIComponent(returnTo)}`;
 
 function ListCols() {
   return (
@@ -170,7 +175,7 @@ function ListCols() {
 }
 
 /** left = the Discharged card: the date of discharge is shown. */
-function Table({ list, onOpen, left }: { list: IpdRow[]; onOpen: (r: IpdRow) => void; left?: boolean }) {
+function Table({ list, onOpen, left }: { list: IpdRow[]; onOpen?: (r: IpdRow) => void; left?: boolean }) {
   return (
     <table className="w-full table-fixed">
       <ListCols />
@@ -183,7 +188,7 @@ function Table({ list, onOpen, left }: { list: IpdRow[]; onOpen: (r: IpdRow) => 
       </thead>
       <tbody>
         {list.map((r) => (
-          <tr key={r.id} onClick={() => onOpen(r)} className="border-b border-[var(--color-border)] last:border-0 cursor-pointer transition-colors hover:bg-[var(--color-surface-sunken)]">
+          <tr key={r.id} onClick={onOpen && (() => onOpen(r))} className={`border-b border-[var(--color-border)] last:border-0 ${onOpen ? "cursor-pointer transition-colors hover:bg-[var(--color-surface-sunken)]" : ""}`}>
             <td className="px-4 py-3"><PatientCell r={r} left={left} /></td>
             <td className="px-4 py-3"><SurgeryText r={r} /></td>
             <td className="px-4 py-3"><Dates r={r} left={left} /></td>
@@ -195,9 +200,10 @@ function Table({ list, onOpen, left }: { list: IpdRow[]; onOpen: (r: IpdRow) => 
   );
 }
 
-function MobileCard({ r, left }: { r: IpdRow; left?: boolean }) {
-  return (
-    <Link href={profileHref(r)} className="block rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3 hover:border-[var(--color-primary-300)] transition-colors">
+function MobileCard({ r, href, left }: { r: IpdRow; href?: string; left?: boolean }) {
+  const cls = "block rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3";
+  const body = (
+    <>
       <PatientCell r={r} left={left} />
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-caption sm:text-xs">
         <span className="text-[var(--color-ink-400)]">{shownSurgery(r) ? "Surgery" : "Diagnosis"}</span>
@@ -206,8 +212,9 @@ function MobileCard({ r, left }: { r: IpdRow; left?: boolean }) {
         <Dates r={r} left={left} />
       </div>
       <Completion r={r} />
-    </Link>
+    </>
   );
+  return href ? <Link href={href} className={`${cls} hover:border-[var(--color-primary-300)] transition-colors`}>{body}</Link> : <div className={cls}>{body}</div>;
 }
 
 function StatCard({ label, count, icon, accent, iconBg, onClick, active }: {
@@ -229,6 +236,49 @@ function StatCard({ label, count, icon, accent, iconBg, onClick, active }: {
   );
 }
 
+/** Pre-op / Post-op / Conservative / Overall tabs under every card, and in Today's Queue. */
+export function IpdTabBar({ tab, count, onTab, left }: { tab: IpdTab; count: (t: IpdTab) => number; onTab: (t: IpdTab) => void; left?: boolean }) {
+  return (
+    <div role="tablist" aria-label="Patients" className="flex items-end gap-1 overflow-x-auto px-1 -mb-px relative z-[1] [scrollbar-width:none]">
+      {IPD_TABS.map((t) => {
+        const m = TAB_META[t];
+        const on = t === tab;
+        return (
+          <button key={t} type="button" role="tab" aria-selected={on} onClick={() => onTab(t)}
+            title={left ? `Discharged: ${t}` : m.hint} style={on ? undefined : { borderColor: "transparent" }}
+            className={`shrink-0 inline-flex items-center gap-2 h-10 pl-3 pr-3.5 rounded-t-xl border border-b-0 text-xs font-semibold whitespace-nowrap transition-colors ${
+              on
+                ? "bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-ink-900)] shadow-[0_-1px_4px_rgba(15,23,42,0.05)]"
+                : "bg-transparent text-[var(--color-ink-500)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink-700)]"
+            }`}>
+            <span className={`w-5 h-5 rounded-md flex items-center justify-center ${on ? m.icon : "text-[var(--color-ink-400)]"}`}>{m.glyph}</span>
+            {t}
+            <span className={`rounded-full px-1.5 py-px text-micro font-bold tabular-nums ${on ? m.count : "bg-white/70 text-[var(--color-ink-500)]"}`}>{count(t)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The patients of a tab: a table, or cards on a narrow screen. Without onOpen the rows are plain text. */
+export function IpdList({ list, tab, href, onOpen, left }: { list: IpdRow[]; tab: IpdTab; href?: (r: IpdRow) => string; onOpen?: (r: IpdRow) => void; left?: boolean }) {
+  return (
+    <>
+      <div className="hidden lg:block rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
+        <p className="px-4 pt-2.5 text-micro font-medium text-[var(--color-ink-400)]">{left ? "Discharged from the hospital" : TAB_META[tab].hint}</p>
+        <Table list={list} onOpen={onOpen} left={left} />
+      </div>
+      <div className="lg:hidden rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] p-2 space-y-2">
+        {list.map((r) => <MobileCard key={r.id} r={r} href={href?.(r)} left={left} />)}
+      </div>
+    </>
+  );
+}
+
+/** The tab opened first: the first one that has patients. */
+export const firstTab = (count: (t: IpdTab) => number): IpdTab => IPD_TABS.find((t) => count(t) > 0) ?? "Pre-op";
+
 /* ── Overall: month calendar by admission (DOA) and discharge (DOD) ───── */
 const MARKS: Record<string, MarkStyle> = {
   in: { label: "Admission", cell: "bg-sky-100 text-sky-700 hover:bg-sky-200", count: "text-sky-500", dot: "bg-sky-300" },
@@ -239,11 +289,11 @@ const dod = (r: IpdRow) => r.dischargedAt ?? r.expectedDischarge;
 export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow[]; upcoming: UpcomingRow[]; canViewCounselling: boolean }) {
   const router = useRouter();
   const [card, setCard]               = useState<Card>("TODAY");
-  const [pickedTab, setTab]           = useState<Tab | null>(null);
+  const [pickedTab, setTab]           = useState<IpdTab | null>(null);
   // The card and tab come back as they were when returning from a patient (kept for this browser tab only)
   useEffect(() => {
     try {
-      const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? "null") as { card?: Card; tab?: Tab | null } | null;
+      const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? "null") as { card?: Card; tab?: IpdTab | null } | null;
       if (v?.card) setCard(v.card);
       if (v && v.tab !== undefined) setTab(v.tab);
     } catch { /* storage unavailable */ }
@@ -267,7 +317,7 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (typeFilter !== "ALL" && r.type !== typeFilter) return false;
-      if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
+      if (statusFilter !== "ALL" && (backFromAbort(r) ? "ADMITTED" : r.status) !== statusFilter) return false;
       const doa = format(new Date(r.admittedOn), "yyyy-MM-dd");
       if (dateFrom && doa < dateFrom) return false;
       if (dateTo && doa > dateTo) return false;
@@ -305,39 +355,18 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
   // Upcoming patients are all waiting for surgery, so they are Pre-op.
   const left = card === "DISCHARGED";
   const cardList = card === "TODAY" ? inHouse : left ? dischargedList : overallList;
-  const byTab = useMemo(() => Object.fromEntries(TABS.map((t) => [t, t === "Overall" ? cardList : cardList.filter((r) => tabOf(r) === t)])) as Record<Tab, IpdRow[]>, [cardList]);
-  const upcomingByTab: Record<Tab, UpcomingRow[]> = { "Pre-op": upcomingList, "Post-op": [], "Conservative": [], "Overall": upcomingList };
-  const tabCount = (t: Tab) => (card === "UPCOMING" ? upcomingByTab[t] : byTab[t]).length;
+  const byTab = useMemo(() => Object.fromEntries(IPD_TABS.map((t) => [t, t === "Overall" ? cardList : cardList.filter((r) => tabOf(r) === t)])) as Record<IpdTab, IpdRow[]>, [cardList]);
+  const upcomingByTab: Record<IpdTab, UpcomingRow[]> = { "Pre-op": upcomingList, "Post-op": [], "Conservative": [], "Overall": upcomingList };
+  const tabCount = (t: IpdTab) => (card === "UPCOMING" ? upcomingByTab[t] : byTab[t]).length;
   // Selected tab; until one is picked, the first tab that has patients (as in Counselling). Discharged opens on everyone.
-  const tab: Tab = pickedTab ?? (left ? "Overall" : undefined) ?? TABS.find((t) => tabCount(t) > 0) ?? "Pre-op";
+  const tab: IpdTab = pickedTab ?? (left ? "Overall" : undefined) ?? firstTab(tabCount);
 
   const filtersActive = !!(search || typeFilter !== "ALL" || statusFilter !== "ALL" || dateFrom || dateTo);
   const dateInputCls = "px-3 py-2 text-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-400)] focus:border-transparent";
   const open = (r: IpdRow) => router.push(profileHref(r));
   const activeList = byTab[tab];
 
-  // Pre-op / Post-op / Conservative / Overall tabs under every card
-  const tabBar = (
-    <div role="tablist" aria-label="Patients" className="flex items-end gap-1 overflow-x-auto px-1 -mb-px relative z-[1] [scrollbar-width:none]">
-      {TABS.map((t) => {
-        const m = TAB_META[t];
-        const on = t === tab;
-        return (
-          <button key={t} type="button" role="tab" aria-selected={on} onClick={() => { picked.current = true; setTab(t); }}
-            title={left ? `Discharged: ${t}` : m.hint} style={on ? undefined : { borderColor: "transparent" }}
-            className={`shrink-0 inline-flex items-center gap-2 h-10 pl-3 pr-3.5 rounded-t-xl border border-b-0 text-xs font-semibold whitespace-nowrap transition-colors ${
-              on
-                ? "bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-ink-900)] shadow-[0_-1px_4px_rgba(15,23,42,0.05)]"
-                : "bg-transparent text-[var(--color-ink-500)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink-700)]"
-            }`}>
-            <span className={`w-5 h-5 rounded-md flex items-center justify-center ${on ? m.icon : "text-[var(--color-ink-400)]"}`}>{m.glyph}</span>
-            {t}
-            <span className={`rounded-full px-1.5 py-px text-micro font-bold tabular-nums ${on ? m.count : "bg-white/70 text-[var(--color-ink-500)]"}`}>{tabCount(t)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
+  const tabBar = <IpdTabBar tab={tab} count={tabCount} onTab={(t) => { picked.current = true; setTab(t); }} left={left} />;
 
   return (
     <div className="fade-in pb-24">
@@ -467,15 +496,7 @@ export function IpdClient({ rows, upcoming, canViewCounselling }: { rows: IpdRow
           </p>
         </div>
       ) : (
-        <>
-          <div className={`hidden lg:block rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden`}>
-            <p className="px-4 pt-2.5 text-micro font-medium text-[var(--color-ink-400)]">{left ? "Discharged from the hospital" : TAB_META[tab].hint}</p>
-            <Table list={activeList} onOpen={open} left={left} />
-          </div>
-          <div className={`lg:hidden rounded-xl rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface)] p-2 space-y-2`}>
-            {activeList.map((r) => <MobileCard key={r.id} r={r} left={left} />)}
-          </div>
-        </>
+        <IpdList list={activeList} tab={tab} href={(r) => profileHref(r)} onOpen={open} left={left} />
       )}
       </>)}
       </>)}

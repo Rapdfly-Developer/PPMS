@@ -236,7 +236,7 @@ export async function undoQueueEntry(appointmentId: string): Promise<void> {
   // confirmation audit trail — just log a note that arrivedAt/queue state was cleared.
   const auditAction = restoreStatus === "CONFIRMED" ? "CONFIRMED" : "APPOINTMENT_REQUESTED";
   const auditNote   = restoreStatus === "CONFIRMED"
-    ? "Removed from OPD queue (pre-confirmed; confirmation preserved)"
+    ? "Removed from Today's Queue (pre-confirmed; confirmation preserved)"
     : "Moved back to Visit time";
 
   writeAudit(userId, "Appointment", appointmentId, auditAction,
@@ -262,7 +262,7 @@ export async function deleteWalkInVisit(appointmentId: string): Promise<void> {
   });
   if (!appt) throw new Error("Walk-in visit not found.");
   if (!appt.isWalkIn || appt.status !== "CONFIRMED") {
-    throw new Error("Only waiting walk-in visits can be deleted from the OPD queue.");
+    throw new Error("Only waiting walk-in visits can be deleted from Today's Queue.");
   }
   if (appt.visit?.finalizedAt) throw new Error("A finalized visit cannot be deleted.");
 
@@ -505,7 +505,7 @@ export async function rejectAppointment(appointmentId: string): Promise<void> {
   revalidatePath("/dashboard");
 }
 
-// ── Add to OPD queue: arrivedAt + CONFIRMED + create Visit ────────────────────
+// ── Add to Today's Queue: arrivedAt + CONFIRMED + create Visit ────────────────────
 export async function addToQueue(appointmentId: string): Promise<void> {
   const user = await requireRole("DOCTOR", "HOSPITAL");
 
@@ -552,7 +552,7 @@ export async function addToQueue(appointmentId: string): Promise<void> {
 
   // oldValue stores the pre-queue status so undoQueueEntry can restore it exactly.
   writeAudit(user.id, "Appointment", appointmentId, "CONFIRMED",
-    { patient: appt.patient.name, hospital: appt.hospital.name, note: "Added to OPD queue" },
+    { patient: appt.patient.name, hospital: appt.hospital.name, note: "Added to Today's Queue" },
     { oldValue: { preQueueStatus }, moduleName: "Appointment", actionType: "UPDATE",
       hospitalId: appt.hospitalId, userName: appt.patient.name });
 

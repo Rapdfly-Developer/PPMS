@@ -497,6 +497,7 @@ export function KeywordInput({
   builtIns,
   legacyKeys,
   compact = false,
+  dense = false,
 }: {
   fieldKey: string;
   value: string;
@@ -510,12 +511,14 @@ export function KeywordInput({
   className?: string;
   /** One line only: the suggestions still drop down, but no keyword chips row below. */
   compact?: boolean;
+  /** Tighter spacing around the keyword chips. */
+  dense?: boolean;
 }) {
   const [tick, setTick] = useState(0);
   const suggest = useKeywordSuggest({ fieldKey, value, onChange, builtIns, onSaved: () => setTick((t) => t + 1) });
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={`flex flex-col ${dense ? "gap-1" : "gap-1.5"}`}>
       <div className="relative">
       <textarea
         disabled={disabled}
@@ -537,7 +540,7 @@ export function KeywordInput({
       {!disabled && suggest.menu}
       </div>
       {!disabled && !compact && (
-        <div data-overview-hide className="flex flex-wrap items-center gap-1.5">
+        <div data-overview-hide className={`flex flex-wrap items-center ${dense ? "gap-1" : "gap-1.5"}`}>
           <AddKeywordButton getValue={() => value} fieldKey={fieldKey} builtIns={builtIns} onRefresh={() => setTick((t) => t + 1)} />
           <KeywordChips key={tick} fieldKey={fieldKey} builtIns={builtIns} legacyKeys={legacyKeys} typed={value} onAppend={(kw) => onChange(appendKeywordAsBullet(value, kw))} onRemoveFromText={(kw) => onChange(removeKeywordFromText(value, kw))} disabled={false} />
         </div>

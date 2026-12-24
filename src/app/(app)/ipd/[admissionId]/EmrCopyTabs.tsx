@@ -17,7 +17,7 @@ import { PlanTab } from "@/app/(app)/emr/[udid]/PlanTab";
 import { InvestigationsTab } from "@/app/(app)/emr/[udid]/InvestigationsTab";
 import { applyCopyOp, reviveDates, type CopyOp, type EmrCopy, type MergeKey } from "@/lib/ipd-emr-copy";
 import {
-  addIpdExtraReport, addIpdInvestigationOrder, attachIpdReport, deleteIpdInvestigationOrder, finalizeDoctorNote, removeIpdExtraReport, removeIpdReport, updateIpdInvestigationNotes,
+  addIpdExtraReport, addIpdInvestigationOrder, attachIpdReport, deleteIpdInvestigationOrder, finalizeDoctorNote, removeIpdExtraReport, removeIpdReport,
   type NoteMedChanges,
 } from "../actions";
 
@@ -30,7 +30,9 @@ type NewMed = NoteMedChanges["add"][number] & { tempId: string };
 const uid = () => `ipd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const never = async () => { throw new Error("Not available in the doctor's notes."); };
 
-export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, orders = [], onDone, onDischarge, dischargeBlock }: {
+export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, orders = [], onDone, onDischarge, dischargeBlock, editing }: {
+  /** Set to a check for edits not signed yet, while the editor is open. */
+  editing?: React.RefObject<(() => boolean) | null>;
   /** The patient's investigation orders: the same records as the EMR and the Investigation Reports tab, so they stay in sync. */
   orders?: Record<string, unknown>[];
   onDischarge?: () => void;
@@ -72,6 +74,12 @@ export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, or
     hint: "Save will finalize and sign it",
     dirty: edited,
     save: () => new Promise((resolve) => { signed.current = resolve; setError(""); setFlushing(true); }),
+  });
+
+  useEffect(() => {
+    if (!editing) return;
+    editing.current = edited;
+    return () => { editing.current = null; };
   });
 
   // Edits only change the draft
@@ -151,7 +159,6 @@ export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, or
       removeResult: async (id: string) => removeIpdReport(admissionId, id),
       addExtraResult: async (id: string, _u: string, ref: string) => addIpdExtraReport(admissionId, id, ref),
       removeExtraResult: async (id: string, _u: string, ref: string) => removeIpdExtraReport(admissionId, id, ref),
-      updateInvestigationDoctorNotes: async (id: string, _u: string, text: string) => { await updateIpdInvestigationNotes(admissionId, id, text); },
       saveSurgicalCounselling: never,
       clearSurgicalCounselling: never,
       saveAdmission: never,
@@ -195,7 +202,7 @@ export function NoteEditor({ admissionId, udid, patient, seed, noteId, drugs, or
   };
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
+    <section className="flat-box overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
       <div className="flex gap-5 border-b border-[var(--color-border)] px-4">
         {TABS.map((t) => (
           <button key={t.key} type="button" onClick={() => { if (!edited()) clicked.current = false; setTab(t.key); }}

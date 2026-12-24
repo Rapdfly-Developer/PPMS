@@ -8,11 +8,12 @@ import { BookOpen, ClipboardList, FileCheck2, FileSignature, FlaskConical, Sciss
 import { BrowserTabs } from "@/components/ui/BrowserTabs";
 import { ChromeTabBar } from "@/components/ui/ChromeTabBar";
 import { CASHLESS_TYPES, paymentLabel } from "@/lib/counselling";
-import { isDischargeData, normalizeDischarge } from "@/lib/ipd";
+import { invListFromOrders, isDischargeData, normalizeDischarge, reopenDischarge, type DischargeData } from "@/lib/ipd";
 import { istTodayStr } from "@/lib/ist";
 import { CounsellingOverview } from "../../counselling/[visitId]/CounsellingPrintOverview";
 import type { CounsellingDetailData } from "../../counselling/[visitId]/CounsellingDetail";
 import { DischargeDocument } from "../../ipd/[admissionId]/DischargeDocument";
+import { InvestigationsForm } from "../../ipd/[admissionId]/IpdForms";
 import { FitPage, dischargeHeader, type FileData } from "../../ipd/[admissionId]/PatientFile";
 
 export type RecordTab = "counselling" | "notes" | "discharge";
@@ -26,10 +27,11 @@ function Nothing({ children }: { children: ReactNode }) {
   return <p className="py-10 text-center text-sm text-[var(--color-ink-500)]">{children}</p>;
 }
 
-/** The Counselling module's sheets under its own sub-tabs, as summaries (read only here). */
-function CounsellingSheets({ data }: { data: CounsellingDetailData }) {
+/** The Counselling module's sheets under its own sub-tabs, as summaries (read only here, except the doctor's notes on investigations). */
+function CounsellingSheets({ data, d }: { data: CounsellingDetailData; d: FileData }) {
   const [sheet, setSheet] = useState<Sheet>("sheet");
   const { rec } = data;
+  const current = data.orders.filter((o) => o.current);
   const cashless = CASHLESS_TYPES.find((t) => t.value === rec.paymentType);
   const tabs = [
     { id: "sheet", label: "Counselling Sheet", icon: <ClipboardList size={14} /> },
@@ -45,7 +47,7 @@ function CounsellingSheets({ data }: { data: CounsellingDetailData }) {
       <CounsellingOverview
         sheet={sheet}
         surgery={data.surgery} laterality={data.laterality} anaesthesia={data.anaesthesia} surgeryNotes={data.surgeryNotes}
-        implant={rec.implant} dateOfSurgery={rec.dateOfSurgery ? istTodayStr(new Date(rec.dateOfSurgery)) : ""} implantInfo={data.sheets.implant}
+        implant={rec.implant} dateOfSurgery={rec.dateOfSurgery ? istTodayStr(new Date(rec.dateOfSurgery)) : ""} operatedOn={data.operatedOn} implantInfo={data.sheets.implant}
         payment={paymentLabel(rec.paymentMode, rec.paymentType)}
         payerLabel={cashless?.nameLabel ?? ""} payer={cashless ? rec.schemeName : ""}
         idLabel={cashless?.idLabel ?? ""} payerId={cashless ? rec.policyNumber : ""}
@@ -54,7 +56,8 @@ function CounsellingSheets({ data }: { data: CounsellingDetailData }) {
         advance={rec.advancePaid != null ? rupees(rec.advancePaid) : rec.advanceReceived ? "Received" : ""}
         admitAt={rec.plannedAdmitDate ? `${format(new Date(`${rec.plannedAdmitDate}T00:00:00`), "d MMM yyyy, EEE")}${rec.plannedAdmitTime ? `, ${format(new Date(`2000-01-01T${rec.plannedAdmitTime}:00`), "h:mm a")}` : ""}` : ""}
         fit={rec.fitForSurgery} fitBy={rec.fitByName} fitAt={rec.fitAt}
-        orders={data.orders.filter((o) => o.current)} consents={data.sheets.consents.items} education={data.sheets.education}
+        orders={current} consents={data.sheets.consents.items} education={data.sheets.education}
+        investigations={<InvestigationsForm f={{ ...d, orders: current }} ordering={false} readOnly canReport={false} canNote={d.canNote} />}
       />
     </div>
   );
@@ -65,7 +68,9 @@ function DischargeNotes({ d }: { d: FileData }) {
   const saved = d.forms.find((f) => f.key === "discharge")?.data;
   const signed = d.status === "DISCHARGED";
   const text = typeof saved?.text === "string" ? saved.text.trim() : "";
-  const summary = isDischargeData(saved) ? normalizeDischarge(saved, d.orders) : null;
+  // Until it is signed, what is read from the file is shown as it is now, the same as in IPD
+  const summary = !isDischargeData(saved) ? null : signed ? normalizeDischarge(saved, d.orders)
+    : { ...reopenDischarge(saved, d.defaults.discharge as DischargeData, d.orders), invList: invListFromOrders(d.orders) };
   if (!signed && !summary && !text) return <Nothing>Not discharged yet. The discharge notes show here once they are written.</Nothing>;
   return (
     <div className="space-y-3">
@@ -102,8 +107,8 @@ export function CompletedRecord({ d, counselling, notes, start }: {
           { key: "notes", label: "OT Notes", glyph: <Scissors size={13} />, ...ON },
           { key: "discharge", label: "Discharge Notes", glyph: <FileCheck2 size={13} />, ...ON },
         ]} />
-      <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4">
-        {tab === "counselling" && (counselling ? <CounsellingSheets data={counselling} /> : <Nothing>No counselling record for this operation.</Nothing>)}
+      <div className="ot-flat rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4">
+        {tab === "counselling" && (counselling ? <CounsellingSheets data={counselling} d={d} /> : <Nothing>No counselling record for this operation.</Nothing>)}
         <div className={tab === "notes" ? "" : "hidden"}>{notes}</div>
         {tab === "discharge" && <DischargeNotes d={d} />}
       </div>

@@ -71,7 +71,7 @@ export function ordered(list: OtRow[], by: (r: OtRow) => string | null): OtRow[]
 export const fileReady = (r: OtRow) => r.upcoming && r.total > 0 && r.done === r.total;
 
 /**
- * Where each patient of the OT list is, the same in the OT module and the OPD module's OT tab. Today: in OT now, and the
+ * Where each patient of the OT list is, the same in the OT module and the Today's Queue module's OT tab. Today: in OT now, and the
  * pre-op patients in the ward whose surgery is today. Aborted: still in OT after an abort. Scheduled: in the ward with
  * surgery on a later day, a date that has passed, or no date.
  */
@@ -88,6 +88,18 @@ export function otToday(rows: OtRow[], all: OtRow[] = rows): { inOt: OtRow[]; ab
     due: waiting.filter((r) => on(r) === today),
     later: byDate.filter((r) => on(r) > today), passed: byDate.filter((r) => on(r) && on(r) < today), undated: byDate.filter((r) => !on(r)),
   };
+}
+
+/**
+ * Today's Queue, OT tab: only the operations of today. In the ward by the surgery date; in OT by the day the operation
+ * began, and until it begins by the surgery date or the day of the shift to OT.
+ */
+export function otOfToday(rows: OtRow[]): { inOt: OtRow[]; aborted: OtRow[]; due: OtRow[] } {
+  const today = istTodayStr();
+  const is = (iso: string | null) => !!iso && istTodayStr(new Date(iso)) === today;
+  const ofToday = (r: OtRow) => (r.begunAt ? is(r.begunAt) : is(r.surgeryDate) || is(r.shiftedToOtAt));
+  const { inOt, aborted, due } = otToday(rows);
+  return { inOt: inOt.filter(ofToday), aborted: aborted.filter(ofToday), due };
 }
 
 function Avatar({ r }: { r: OtRow }) {
@@ -287,6 +299,62 @@ function UpcomingCard({ r, i, onOpen, grip }: { r: OtRow; i?: number; onOpen?: (
   );
 }
 
+interface OtOrder { move: (ids: string[]) => void; save: (ids: string[]) => void }
+
+/** The rows with the order being dragged, so the list moves at once while it is saved. */
+export function useOtOrder(rows: OtRow[]): { rows: OtRow[]; order: OtOrder } {
+  const router = useRouter();
+  const [orderOverride, setOrderOverride] = useState<Record<string, number>>({});
+  const [, start] = useTransition();
+  const moved = useMemo(() => rows.map((r) => (orderOverride[r.id] != null ? { ...r, sequence: orderOverride[r.id] } : r)), [rows, orderOverride]);
+  return {
+    rows: moved,
+    order: {
+      move: (ids) => setOrderOverride((o) => ({ ...o, ...Object.fromEntries(ids.map((id, i) => [id, i + 1])) })),
+      save: (ids) => start(async () => { await setOtOrder(ids); router.refresh(); }),
+    },
+  };
+}
+
+const CAPTION = "text-caption sm:text-xs text-[var(--color-ink-400)] mb-3";
+
+/** Today's OT list, the same in the OT module and Today's Queue: in OT now, then in the ward with surgery today. */
+export function OtTodayList({ inOt, due, canArrange, order, onOpen, onOpenWaiting, empty }: {
+  inOt: OtRow[]; due: OtRow[]; canArrange: boolean; order: OtOrder;
+  onOpen: (r: OtRow) => void; onOpenWaiting?: (r: OtRow) => void; empty: React.ReactNode;
+}) {
+  return (
+    <>
+      <p className={`${CAPTION} mt-2`}>
+        In OT now, in the order set{canArrange ? " (drag a card to change who goes first)" : ""} · showing {inOt.length}
+      </p>
+      {inOt.length > 0
+        ? <DragList list={inOt} canArrange={canArrange} onOrder={order.move} onDrop={order.save} card={(r, i, grip) => <TodayCard r={r} i={i} onOpen={() => onOpen(r)} grip={grip} />} />
+        : due.length === 0 && empty}
+      {due.length > 0 && (
+        <>
+          <p className={`${CAPTION} mt-6`}>
+            In the ward, surgery today. Dotted: the patient file is not prepared yet{canArrange ? " · drag a card to arrange the order" : ""} · showing {due.length}
+          </p>
+          <DragList list={due} canArrange={canArrange} onOrder={order.move} onDrop={order.save} card={(r, i, grip) => <UpcomingCard r={r} i={i} onOpen={onOpenWaiting && (() => onOpenWaiting(r))} grip={grip} />} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** Aborted and still in OT. */
+export function OtAbortedList({ list, onOpen, empty }: { list: OtRow[]; onOpen: (r: OtRow) => void; empty?: React.ReactNode }) {
+  return (
+    <>
+      <p className={`${CAPTION} mt-2`}>
+        Operation aborted, still in OT. Open one to shift it to the ward or operate again · showing {list.length}
+      </p>
+      {list.length === 0 ? empty : <div className="@container space-y-2">{list.map((r) => <TodayCard key={r.id} r={r} onOpen={() => onOpen(r)} />)}</div>}
+    </>
+  );
+}
+
 function StatCard({ label, count, icon, accent, iconBg, onClick, active }: {
   label: string; count: number; icon: React.ReactNode; accent: string; iconBg: string; onClick: () => void; active: boolean;
 }) {
@@ -319,11 +387,7 @@ export function OtClient({ rows, canArrange, canProfile, canIpd }: { rows: OtRow
   const [showFilters, setShowFilters] = useState(false);
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [calDay, setCalDay] = useState<Date | null>(null);
-  // Local order while saving, so the list moves at once
-  const [orderOverride, setOrderOverride] = useState<Record<string, number>>({});
-  const [, start] = useTransition();
-
-  const withOrder = useMemo(() => rows.map((r) => (orderOverride[r.id] != null ? { ...r, sequence: orderOverride[r.id] } : r)), [rows, orderOverride]);
+  const { rows: withOrder, order } = useOtOrder(rows);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -359,9 +423,6 @@ export function OtClient({ rows, canArrange, canProfile, canIpd }: { rows: OtRow
   // Completed: operations finished (not aborted), newest first; they open on their counselling
   const completedList = useMemo(() => [...reached.filter((r) => r.stage === "DONE")]
     .sort((a, b) => (b.endedAt ?? otDate(b) ?? "").localeCompare(a.endedAt ?? otDate(a) ?? "")), [reached]);
-
-  const arrange = (ids: string[]) => setOrderOverride((o) => ({ ...o, ...Object.fromEntries(ids.map((id, i) => [id, i + 1])) }));
-  const saveOrder = (ids: string[]) => start(async () => { await setOtOrder(ids); router.refresh(); });
 
   const open = (r: OtRow) => router.push(`/ot/${r.id}`);
   // Completed: its counselling, OT notes and discharge notes on one page
@@ -432,31 +493,14 @@ export function OtClient({ rows, canArrange, canProfile, canIpd }: { rows: OtRow
 
       {card === "TODAY" && (
         <>
-          <p className="text-caption sm:text-xs text-[var(--color-ink-400)] mb-3 mt-2">
-            In OT now, in the order set{canArrange ? " (drag a card to change who goes first)" : ""} · showing {todayList.length}
-          </p>
-          {todayList.length > 0
-            ? <DragList list={todayList} canArrange={canArrange} onOrder={arrange} onDrop={saveOrder} card={(r, i, grip) => <TodayCard r={r} i={i} onOpen={() => open(r)} grip={grip} />} />
-            : dueList.length === 0 && empty("No patients in OT today", "Files arrive here when IPD clicks Shift to OT.")}
-          {dueList.length > 0 && (
-            <>
-              <p className="text-caption sm:text-xs text-[var(--color-ink-400)] mb-3 mt-6">
-                In the ward, surgery today. Dotted: the patient file is not prepared yet{canArrange ? " · drag a card to arrange the order" : ""} · showing {dueList.length}
-              </p>
-              <DragList list={dueList} canArrange={canArrange} onOrder={arrange} onDrop={saveOrder} card={(r, i, grip) => <UpcomingCard r={r} i={i} onOpen={canIpd || canProfile ? () => openUpcoming(r) : undefined} grip={grip} />} />
-            </>
-          )}
+          <OtTodayList inOt={todayList} due={dueList} canArrange={canArrange} order={order} onOpen={open} onOpenWaiting={canIpd || canProfile ? openUpcoming : undefined}
+            empty={empty("No patients in OT today", "Files arrive here when IPD clicks Shift to OT.")} />
         </>
       )}
 
       {card === "ABORTED" && (
         <>
-          <p className="text-caption sm:text-xs text-[var(--color-ink-400)] mb-3 mt-2">
-            Operation aborted, still in OT. Open one to shift it to the ward or operate again · showing {abortedList.length}
-          </p>
-          {abortedList.length === 0
-            ? empty("No aborted patients in OT", "A patient stays here after an abort until shifted to the ward.")
-            : <div className="@container space-y-2">{abortedList.map((r) => <TodayCard key={r.id} r={r} onOpen={() => open(r)} />)}</div>}
+          <OtAbortedList list={abortedList} onOpen={open} empty={empty("No aborted patients in OT", "A patient stays here after an abort until shifted to the ward.")} />
         </>
       )}
 

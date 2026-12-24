@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { codeForTestSite } from "@/lib/test-site";
 import { requireAnyPermission, userCan } from "@/lib/rbac";
 import { visitRecordScope } from "@/lib/patient-access";
+import { loadAdmissionOphthal, loadDischargeInvestigations, loadLastDoctorNote } from "@/lib/discharge-record";
+import { openedByOthers } from "@/lib/patient-viewers";
 import { revalidatePath } from "next/cache";
 import { EYE_NEEDED, isSurgeryEye } from "@/lib/surgery-eye";
 import { writeAudit } from "@/lib/audit";
@@ -12,10 +14,10 @@ import { istEndOfNextDay, istTodayStr } from "@/lib/ist";
 import { sendMail } from "@/lib/mailer";
 import { consentsOf, returnFileFromOt } from "@/lib/ipd-server";
 import { unsignedConsents, unsignedText } from "@/lib/consent-lock-state";
-import { FREEZABLE_KEYS, IPD_FORMS, isDischargeData, otRequiredKeys, otTemplateSteps } from "@/lib/ipd";
+import { ophthalOfNote, withLastNote, FREEZABLE_KEYS, IPD_FORMS, isDischargeData, otRequiredKeys, otTemplateSteps } from "@/lib/ipd";
 import { defaultOtNotes, isV2, type OtNotesData } from "@/lib/ipd-forms";
 import {
-  ANAESTHESIA_DELAY_MIN, SHIFT_DELAY_MIN, abortText, buildOtNotesCopy, isAbortedNotesKey, minutesBetween, otNotesOpen, otVerified, stepName, withOtFreeze,
+  ANAESTHESIA_DELAY_MIN, SHIFT_DELAY_MIN, abortText, buildOtNotesCopy, freezeOnOpen, isAbortedNotesKey, minutesBetween, otNotesOpen, otVerified, parseVerified, stepName, withOtFreeze, withOutcome,
   type OtNotesCopy, type OtOutcome, type OtStop,
 } from "@/lib/ot";
 
@@ -137,7 +139,7 @@ const titleOf = (a: Loaded["admission"], key: string) =>
   key === "diet" ? "Diet Chart" : IPD_FORMS.find((f) => f.key === key)?.title ?? a.forms.find((f) => f.key === key)?.title ?? key;
 
 /** The forms with their own freeze are only frozen and unfrozen in OT, as in the ward: they can be changed while not frozen. */
-async function setOtFreeze({ user, admission: a }: Loaded, key: string, frozen: boolean): Promise<Result> {
+async function setOtFreeze({ user, admission: a, otCase: c }: Loaded, key: string, frozen: boolean): Promise<Result> {
   const row = a.forms.find((f) => f.key === key);
   if (!!row?.frozen === frozen) return {};
   const title = titleOf(a, key);
@@ -147,6 +149,12 @@ async function setOtFreeze({ user, admission: a }: Loaded, key: string, frozen: 
     create: { admissionId: a.id, key, title, ...data },
     update: data,
   });
+  // Checked by hand: nothing left to check again after a change of surgery
+  const saved = parseVerified(c.verified);
+  if (frozen && saved[key]) {
+    delete saved[key];
+    await prisma.otCase.update({ where: { admissionId: a.id }, data: { verified: JSON.stringify(saved) } });
+  }
   await audit(user, a.id, frozen ? "FORM_FROZEN" : "FORM_UNFROZEN", title, { key, title });
   refresh(a.id);
   return {};
@@ -166,6 +174,32 @@ export async function verifyOtForm(admissionId: string, key: string): Promise<Re
   await audit(user, admissionId, "OT_FORM_VERIFIED", title, { key });
   refresh(admissionId);
   return {};
+}
+
+/**
+ * The file opens with its forms frozen: the ones left open earlier (`open`, as the file was loaded) are frozen
+ * again, under nobody's name. Not while someone else has the file open, as they may be filling one of them.
+ */
+export async function freezeFormsOnOpen(admissionId: string, open: string[]): Promise<{ frozen: boolean }> {
+  const { admission: a, otCase: c, user } = await loadCase(admissionId, "ot.verify");
+  if (!inOt(a) || c.confirmedAt || (await openedByOthers(user.id, `ot:${admissionId}`))) return { frozen: false };
+  const now = otVerified(c.verified, a.forms);
+  const keys = freezeOnOpen(c.verified, required(a).filter((k) => open.includes(k) && !now[k]));
+  if (!keys.length) return { frozen: false };
+  const at = new Date();
+  let map = c.verified;
+  for (const key of keys.filter((k) => !FREEZABLE_KEYS.includes(k))) map = JSON.stringify(withOtFreeze(map, key, true, ""));
+  await prisma.$transaction([
+    ...keys.filter((k) => FREEZABLE_KEYS.includes(k)).map((key) => prisma.ipdForm.upsert({
+      where: { admissionId_key: { admissionId, key } },
+      create: { admissionId, key, title: titleOf(a, key), frozen: true, frozenAt: at },
+      update: { frozen: true, frozenAt: at, frozenBy: null },
+    })),
+    prisma.otCase.update({ where: { admissionId }, data: { verified: map } }),
+  ]);
+  await audit(user, admissionId, "OT_FORMS_FROZEN_ON_OPEN", keys.map((k) => titleOf(a, k)).join(", "), { keys });
+  refresh(admissionId);
+  return { frozen: true };
 }
 
 /** Unfreeze a form in OT, so it can be changed and frozen again (until Confirm). */
@@ -300,6 +334,11 @@ export async function saveOtOutcome(admissionId: string, o: OtOutcome & { otNote
       ...(o.wardNotesChoice !== undefined ? { wardNotesChoice: choice(o.wardNotesChoice) } : {}),
     },
   });
+  // OT notes written already follow the new status too, unless they are frozen
+  const notes = notesOf(c);
+  if (notes && !notes.frozen && !c.abortedAt) {
+    await writeNotesCopies(admissionId, withOutcome(notes, outcomeOf(c), { eventful: !!o.eventful, reason, step, intraOp, postOp }), savedOf(c));
+  }
   if (first || c.eventful !== !!o.eventful) await audit(user, admissionId, "OT_OUTCOME", o.eventful ? `Eventful: ${reason}` : "Uneventful");
   refresh(admissionId);
   return {};
@@ -364,10 +403,12 @@ export async function unfreezeOtNotes(admissionId: string): Promise<Result> {
 
 /** Post-op notes / discharge summary completed from OT ("now"); saved into the IPD file. */
 export async function saveOtWardForm(admissionId: string, key: string, data: unknown): Promise<Result> {
-  const { user, admission: a, otCase: c } = await loadCase(admissionId, "ot.notes");
+  const { user, admission: a, otCase: c } = await loadCase(admissionId, "ot.notes", ...(key === "discharge" ? ["ipd.discharge"] : []));
   if (!["postOpNotes", "discharge"].includes(key)) return { error: "Unknown form." };
   if (!inOt(a) || !c.endedAt) return { error: "These are completed after the operation ends, while the file is in OT." };
-  if (key === "discharge" && !isDischargeData(data)) return { error: "The discharge summary is incomplete." };
+  // Empty: the unsigned summary is cleared, and the next one starts from the file
+  const cleared = !!data && typeof data === "object" && Object.keys(data).length === 0;
+  if (key === "discharge" && !cleared && !isDischargeData(data)) return { error: "The discharge summary is incomplete." };
   if (key === "postOpNotes" && !isV2(data)) return { error: "The post-op notes are incomplete." };
   const json = JSON.stringify(data);
   if (json.length > 200_000) return { error: "The form is too large." };
@@ -377,7 +418,8 @@ export async function saveOtWardForm(admissionId: string, key: string, data: unk
     create: { admissionId, key, title, data: json },
     update: { data: json },
   });
-  await writeAudit(user.id, "IpdForm", admissionId, "SAVE", { title }, { moduleName: "OT", userName: user.name });
+  // The summary saves itself while it is written: only its first save is logged
+  if (key !== "discharge" || !a.forms.some((f) => f.key === key)) await writeAudit(user.id, "IpdForm", admissionId, "SAVE", { title }, { moduleName: "OT", userName: user.name });
   refresh(admissionId);
   return {};
 }
@@ -585,8 +627,7 @@ async function loadForDischarge(admissionId: string) {
   const { admission: a, otCase: c } = l;
   if (!inOt(a) || !c.endedAt || !c.outcomeSavedAt) return { l, error: "End the operation and record its status first." };
   if (c.otNotesChoice !== "NOW" || !c.otNotes || !c.otNotesSavedAt) return { l, error: "Complete the OT notes first." };
-  // The discharge summary is created at this click and signed with the OTP; only the post-op notes come first
-  if (c.wardNotesChoice !== "NOW") return { l, error: "Complete the post-op notes first." };
+  // The discharge summary is created at this click and signed with the OTP. The post-op notes belong to the ward
   return { l, error: "" };
 }
 
@@ -624,7 +665,13 @@ export async function dischargeFromOt(admissionId: string, code: string, summary
   if (a.dischargeOtp !== code.trim()) return { error: "Incorrect OTP. Please try again." };
   if (!isDischargeData(summary)) return { error: "The discharge summary is incomplete." };
   if (!summary.diagnosis.trim()) return { error: "Add the diagnosis to the discharge summary." };
-  const s = { ...summary, dischargeDate: new Date().toISOString() };
+  // Both eye examinations, the investigations and the latest doctor's plan are kept in the summary as they stand at signing
+  const scope = await visitRecordScope(user);
+  const lastNote = await loadLastDoctorNote(admissionId);
+  const [admissionOphthal, invList] = scope
+    ? await Promise.all([loadAdmissionOphthal(admissionId, scope), loadDischargeInvestigations(a.patientId, scope)])
+    : [null, summary.invList];
+  const s = { ...withLastNote(summary, lastNote), remarks: undefined, dischargeDate: new Date().toISOString(), noOphthal: true, admissionOphthal, dischargeOphthal: ophthalOfNote(lastNote), invList };
   const now = new Date();
   await prisma.$transaction([
     prisma.ipdForm.upsert({

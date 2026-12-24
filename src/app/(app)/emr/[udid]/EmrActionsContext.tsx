@@ -43,7 +43,6 @@ const pick = {
   removeResult: real.removeResult,
   addExtraResult: real.addExtraResult,
   removeExtraResult: real.removeExtraResult,
-  updateInvestigationDoctorNotes: real.updateInvestigationDoctorNotes,
   saveSurgicalCounselling: real.saveSurgicalCounselling,
   clearSurgicalCounselling: real.clearSurgicalCounselling,
   saveAdmission: real.saveAdmission,

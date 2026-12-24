@@ -16,6 +16,9 @@ import {
   useVisitSummaryState, VisitSummaryTabBar, VisitSummaryTabBody,
   AIContent,
 } from "./VisitSummaryTabs";
+import { IpdSummaryCard } from "./IpdSummaryCard";
+import { IpdSummaryRefresh } from "./IpdSummaryRefresh";
+import type { IpdProfileSummary } from "@/lib/ipd-profile-summary";
 import { transferPatient, generateLongitudinalSummary } from "../actions";
 import { createIpdFile } from "../../ipd/actions";
 import { FileTabsDialog, summaryTitle } from "../../ipd/[admissionId]/FileTabsDialog";
@@ -825,9 +828,11 @@ export function PatientProfileClient({
   showTodayVisit = true,
   ipdFileHref = null,
   ipdNotesHref = null,
-  ipdFileLabel = "Open Patient File",
+  ipdFileLabel = "Open File",
   ipdCreate = null,
   ipdNoFile = false,
+  ipdSummary = null,
+  ipdLive = false,
   allowEmrEdit = true,
   timelineEntries = [],
   todayVisitSummary = null,
@@ -844,9 +849,9 @@ export function PatientProfileClient({
   /** Doctors, plus staff with refraction access (who open existing visits but cannot start one). */
   canOpenTodayVisit?: boolean;
   showTodayVisit?: boolean;
-  /** Set when opened from IPD: shows "Open Patient File" instead of the visit buttons. */
+  /** Set when opened from IPD: shows "Open File" instead of the visit buttons. */
   ipdFileHref?: string | null;
-  /** Set when opened from IPD: "Open Doctor's Notes" opens the file on a new note. */
+  /** Set when opened from the Today's Queue module's IPD tab: "Open Doctor's Notes" opens the file on a new note. */
   ipdNotesHref?: string | null;
   /** The file button's text: "Open OT Notes" when opened from OT. */
   ipdFileLabel?: string;
@@ -854,6 +859,10 @@ export function PatientProfileClient({
   ipdCreate?: { admissionId: string; type: string; hasCounselling: boolean; visitDate: string } | null;
   /** The patient file is not created yet: Open Doctor's Notes is disabled. */
   ipdNoFile?: boolean;
+  /** Opened from IPD: the discharge summary or latest doctor's note, shown instead of the visit summary. */
+  ipdSummary?: IpdProfileSummary | null;
+  /** Opened from IPD: the page follows updates made while it is open. */
+  ipdLive?: boolean;
   /** False when navigating from the Total Dispensed card — EMR is view-only, no edit allowed. */
   allowEmrEdit?: boolean;
   timelineEntries?: TimelineEntry[];
@@ -897,7 +906,7 @@ export function PatientProfileClient({
         />
       )}
       {/* ── Action buttons ───────────────────────────────────────────────── */}
-      {/* From IPD: Previous Visits and Doctor's Notes on one line, the Patient File below */}
+      {/* From OPD: Previous Visits and Doctor's Notes on one line, the Patient File below */}
       <div className={ipdNotesHref ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : "flex flex-col sm:flex-row gap-3"}>
         {/* Previous Visits */}
         {visits.length === 0 ? (
@@ -962,7 +971,7 @@ export function PatientProfileClient({
           </Link>
         ) : null}
 
-        {/* Today's Visit — only shown when navigating from OPD Queue or Patient Library */}
+        {/* Today's Visit: only shown when navigating from Today's Queue or Patient Library */}
         {!ipdFileHref && showTodayVisit && canOpenTodayVisit ? (
           hasToday ? (
             todayIsFinalized ? (
@@ -1048,8 +1057,11 @@ export function PatientProfileClient({
         </div>
       )}
 
-      {/* ── Visit Summary — today's if finalized, otherwise last past visit ── */}
-      {todayVisitSummary ? (
+      {/* ── Visit Summary: the IPD one when opened from IPD, else today's if finalized, otherwise last past visit ── */}
+      {ipdLive && <IpdSummaryRefresh />}
+      {ipdSummary ? (
+        <IpdSummaryCard summary={ipdSummary} />
+      ) : todayVisitSummary ? (
         <LastVisitSummarySection
           summary={todayVisitSummary}
           longitudinalVisits={longitudinalVisits}

@@ -8,13 +8,11 @@
 import { useEffect, useState } from "react";
 import { VisitSummaryTabBody } from "../../patients/[udid]/VisitSummaryTabs";
 import { getVisitEmrData } from "../../patients/[udid]/emr-viewer-action";
-import { PRINT_SECTIONS } from "@/lib/print-sections";
+import { OPHTHAL_IDS, PRINT_SECTIONS } from "@/lib/print-sections";
 import type { EmrSummaryMode } from "@/lib/ipd";
 
 export type LatestVisit = { id: string; date: string; complaint: string | null; diagnoses: { description: string; laterality: string | null }[] };
 
-/** The Ophthal tab's sections (as in the Print pop-up) */
-const OPHTHAL_IDS = ["va", "rx", "cv", "cs", "iop", "gonio", "ant", "pos", "deviation", "eom", "exo", "tear", "lacrimal", "diplopia", "hess"];
 const OPHTHAL = PRINT_SECTIONS.filter((s) => OPHTHAL_IDS.includes(s.id));
 /** The Ophthal sections Custom can tick, and each preset's ticks: Short is Vision, Refraction and IOP; Long is every Ophthal section. */
 export const EMR_SUMMARY_SECTIONS = OPHTHAL.map((s) => ({ id: s.id, label: s.label }));

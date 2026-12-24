@@ -11,8 +11,8 @@ import { useEmrActions } from "./EmrActionsContext";
 import { ReportFilesMenu, type ReportFile } from "@/components/emr/ReportFilesMenu";
 import { parseExtraResults } from "@/lib/investigation-extra-results";
 import { KeywordInput } from "@/components/emr/KeywordField";
-import { INV_IN_VIEW_OF_DEFAULTS, INV_DOCTOR_NOTE_DEFAULTS } from "@/lib/investigation-keywords";
-import { useAutoSave } from "@/lib/useAutoSave";
+import { InvestigationNote } from "@/components/emr/InvestigationNote";
+import { INV_IN_VIEW_OF_DEFAULTS } from "@/lib/investigation-keywords";
 import { format, addMonths } from "date-fns";
 import {
   ExternalLink, Upload, Download, Clock,
@@ -32,6 +32,7 @@ export function InvestigationsTab({
   priorVisits,
   udid,
   readOnly,
+  canNote = !readOnly,
   canOrder = true,
   resultUploadedAt = {},
 }: {
@@ -39,6 +40,8 @@ export function InvestigationsTab({
   priorVisits: any[];
   udid: string;
   readOnly: boolean;
+  /** May write the doctor's notes on uploaded reports, which never lock (closed visit, 2 month freeze). */
+  canNote?: boolean;
   /** investigations.create — hides the order form when off. */
   canOrder?: boolean;
   /** Order id to the time its report was last uploaded. */
@@ -72,7 +75,7 @@ export function InvestigationsTab({
   return (
     <div className="flex flex-col gap-5">
       {/* Sub-tab toggle */}
-      <div data-overview-hide className="flex gap-3 flex-wrap">
+      <div data-overview-hide className="flex gap-3 flex-wrap pointer-events-auto">
         <button className={tabCls("previous")} onClick={() => setActiveTab("previous")}>
           <History size={15} /> Previous Investigations
           {previousOrders.length > 0 && (
@@ -97,12 +100,12 @@ export function InvestigationsTab({
 
       {/* In overview mode show all orders regardless of active sub-tab */}
       {(overview || activeTab === "previous") && (
-        <PreviousInvestigations orders={previousOrders} udid={udid} readOnly={readOnly} resultUploadedAt={resultUploadedAt} />
+        <PreviousInvestigations orders={previousOrders} udid={udid} readOnly={readOnly} canNote={canNote} resultUploadedAt={resultUploadedAt} />
       )}
       {/* Render NewInvestigations in overview even on read-only visits so today's
           orders are visible; the order-entry form is hidden by data-overview-hide */}
       {(overview || activeTab === "new") && (!readOnly || overview) && (
-        <NewInvestigations visit={visit} udid={udid} todayOrders={todayOrders} onOrdered={() => {}} canOrder={canOrder} />
+        <NewInvestigations visit={visit} udid={udid} todayOrders={todayOrders} onOrdered={() => {}} canOrder={canOrder} canNote={canNote} />
       )}
       {activeTab === "new" && readOnly && !overview && (
         <p className="text-label sm:text-sm text-[var(--color-ink-400)] text-center py-8">This visit is closed, no new orders can be placed.</p>
@@ -113,7 +116,7 @@ export function InvestigationsTab({
 
 // ── Previous Investigations (timeline) ───────────────────────────────────
 
-function PreviousInvestigations({ orders, udid, readOnly, resultUploadedAt }: { orders: any[]; udid: string; readOnly: boolean; resultUploadedAt: Record<string, string> }) {
+function PreviousInvestigations({ orders, udid, readOnly, canNote, resultUploadedAt }: { orders: any[]; udid: string; readOnly: boolean; canNote: boolean; resultUploadedAt: Record<string, string> }) {
   const [viewUrl, setViewUrl] = useState<string | null>(null);
 
   if (orders.length === 0) {
@@ -172,13 +175,14 @@ function PreviousInvestigations({ orders, udid, readOnly, resultUploadedAt }: { 
               <div className="flex-1 h-px bg-[var(--color-border)]" />
             </div>
 
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
               {dayOrders.map((order) => (
                 <PreviousInvestigationCard
                   key={order.id}
                   order={order}
                   udid={udid}
                   readOnly={readOnly}
+                  canNote={canNote}
                   uploadedAt={resultUploadedAt[order.id]}
                   onView={setViewUrl}
                 />
@@ -192,9 +196,9 @@ function PreviousInvestigations({ orders, udid, readOnly, resultUploadedAt }: { 
 }
 
 function InvestigationCard({
-  order, udid, readOnly, onView,
+  order, udid, readOnly, canNote, onView,
 }: {
-  order: any; udid: string; readOnly: boolean; onView: (url: string) => void;
+  order: any; udid: string; readOnly: boolean; canNote: boolean; onView: (url: string) => void;
 }) {
   const emrActions = useEmrActions();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -202,12 +206,7 @@ function InvestigationCard({
 
   // "In view of" is set when the test is ordered and shown read-only here.
   // The doctor's notes on the result are written here, with keywords for this test.
-  const [doctorNotes, setDoctorNotes] = useState<string>(order.doctorNotes ?? "");
   const { savePaused } = useEMRSaveContext();
-  useAutoSave(doctorNotes, async (v) => {
-    if (readOnly) return;
-    await emrActions.updateInvestigationDoctorNotes(order.id, udid, v);
-  }, undefined, { flushOnUnmount: true, paused: savePaused });
 
   const handleDelete = () => {
     if (!confirmDelete) { setConfirmDelete(true); setTimeout(() => setConfirmDelete(false), 3500); return; }
@@ -227,17 +226,15 @@ function InvestigationCard({
         </div>
 
         <div className="flex-1 min-w-0">
-          {!readOnly ? (
-            <KeywordInput
-              fieldKey={`inv_doctor_notes:${order.testName}`}
-              value={doctorNotes}
-              onChange={setDoctorNotes}
-              builtIns={INV_DOCTOR_NOTE_DEFAULTS[order.testName]}
-              placeholder="Doctor's notes"
-            />
-          ) : order.doctorNotes ? (
-            <p className="pt-2 text-caption text-[var(--color-ink-700)] whitespace-pre-wrap"><span className="text-[var(--color-ink-400)]">Doctor&apos;s notes: </span>{order.doctorNotes}</p>
-          ) : null}
+          <InvestigationNote
+            orderId={order.id}
+            testName={order.testName}
+            note={order.doctorNotes}
+            canEdit={canNote && (!!order.resultRef || !readOnly)}
+            paused={savePaused && !order.resultRef}
+            showLog={!!order.resultRef}
+            boxClassName="pt-2 text-caption text-[var(--color-ink-700)]"
+          />
         </div>
 
         <div className="flex items-center gap-1 shrink-0 pt-1">
@@ -293,29 +290,22 @@ const FREEZE_MONTHS = 2;
 /** Read-only box for a value set when the test was ordered. */
 function InfoBox({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5 text-label leading-snug ${className}`}>
+    <div className={`min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-2.5 py-1 text-label leading-snug ${className}`}>
       {children}
     </div>
   );
 }
 
 function PreviousInvestigationCard({
-  order, udid, readOnly, uploadedAt, onView,
+  order, udid, readOnly, canNote, uploadedAt, onView,
 }: {
-  order: any; udid: string; readOnly: boolean; uploadedAt?: string; onView: (url: string) => void;
+  order: any; udid: string; readOnly: boolean; canNote: boolean; uploadedAt?: string; onView: (url: string) => void;
 }) {
   const emrActions = useEmrActions();
   const frozen = new Date() > addMonths(new Date(order.createdAt), FREEZE_MONTHS);
   const locked = readOnly || frozen;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, startBusy] = useTransition();
-
-  const [doctorNotes, setDoctorNotes] = useState<string>(order.doctorNotes ?? "");
-  const { savePaused } = useEMRSaveContext();
-  useAutoSave(doctorNotes, async (v) => {
-    if (locked) return;
-    await emrActions.updateInvestigationDoctorNotes(order.id, udid, v);
-  }, undefined, { flushOnUnmount: true, paused: savePaused });
 
   const handleDeleteOrder = () => {
     if (!confirmDelete) { setConfirmDelete(true); setTimeout(() => setConfirmDelete(false), 3500); return; }
@@ -326,7 +316,7 @@ function PreviousInvestigationCard({
   const orderedAt = format(new Date(order.createdAt), "dd MMM yyyy, h:mm a");
 
   const lateralityBadge = (
-    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-caption font-bold text-[var(--color-primary-700)]">
+    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-caption font-bold text-[var(--color-primary-700)]">
       {order.laterality ?? ""}
     </span>
   );
@@ -342,15 +332,15 @@ function PreviousInvestigationCard({
     </span>
   );
   const frozenNote = frozen && (
-    <p className="mt-2 flex items-center gap-1 text-caption text-[var(--color-ink-400)]">
-      <Lock size={10} /> Frozen: ordered more than {FREEZE_MONTHS} months ago, no changes can be made.
+    <p className="mt-1 flex items-center gap-1 text-caption text-[var(--color-ink-400)]">
+      <Lock size={10} /> Frozen: ordered more than {FREEZE_MONTHS} months ago, {order.resultRef ? "only the doctor's notes can be changed." : "no changes can be made."}
     </p>
   );
 
   // Report not uploaded: one bar
   if (!order.resultRef) {
     return (
-      <Card className="px-3 py-2.5">
+      <Card className="inv-compact px-2.5 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
           {lateralityBadge}
           <div className="min-w-[8rem] flex-1">{nameBox}</div>
@@ -387,34 +377,29 @@ function PreviousInvestigationCard({
 
   // Report uploaded: details, then one Report button for the file(s)
   return (
-    <Card className="px-3 py-2.5">
+    <Card className="inv-compact px-2.5 py-1.5">
       <div className="flex flex-wrap items-start gap-2 lg:flex-nowrap">
         {lateralityBadge}
-        <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-1.5">
+        <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-0.5">
           <div className="w-full">{nameBox}</div>
           <PriorityPill priority={order.priority} />
         </div>
-        <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-1.5 overflow-hidden">
+        <div className="flex min-w-[8rem] flex-1 flex-col items-start gap-0.5 overflow-hidden">
           <div className="w-full">{inViewOfBox}</div>
           <span className="inline-flex items-start gap-1 text-caption text-[var(--color-ink-500)]">
             <Clock size={10} className="mt-0.5 shrink-0" />Ordered {orderedAt}
           </span>
         </div>
-        <div className="flex min-w-[12rem] flex-[2] flex-col items-start gap-1.5">
+        <div className="flex min-w-[12rem] flex-[2] flex-col items-start gap-0.5">
           <div className="w-full">
-            {!locked ? (
-              <KeywordInput
-                fieldKey={`inv_doctor_notes:${order.testName}`}
-                value={doctorNotes}
-                onChange={setDoctorNotes}
-                builtIns={INV_DOCTOR_NOTE_DEFAULTS[order.testName]}
-                placeholder="Doctor's notes"
-              />
-            ) : (
-              <InfoBox className="text-[var(--color-ink-700)] whitespace-pre-wrap">
-                <span className="text-[var(--color-ink-400)]">Doctor&apos;s notes: </span>{order.doctorNotes ?? ""}
-              </InfoBox>
-            )}
+            <InvestigationNote
+              dense
+              orderId={order.id}
+              testName={order.testName}
+              note={order.doctorNotes}
+              canEdit={canNote}
+              boxClassName="min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-sunken)] px-2.5 py-1 text-label leading-snug text-[var(--color-ink-700)]"
+            />
           </div>
           {uploadedAt && (
             <span className="inline-flex items-center gap-1 text-caption text-[var(--color-ink-500)] whitespace-nowrap">
@@ -633,9 +618,9 @@ export function AddCustomTestModal({
 // ── New Investigations (order form + today's orders) ─────────────────────
 
 export function NewInvestigations({
-  visit, udid, todayOrders, onOrdered, canOrder = true, place,
+  visit, udid, todayOrders, onOrdered, canOrder = true, canNote = true, place,
 }: {
-  visit: any; udid: string; todayOrders: any[]; onOrdered: () => void; canOrder?: boolean;
+  visit: any; udid: string; todayOrders: any[]; onOrdered: () => void; canOrder?: boolean; canNote?: boolean;
   /** Custom order call (IPD); defaults to ordering on the visit. */
   place?: (d: { category: string; testName: string; priority: string; laterality: string; notes: string }) => Promise<unknown>;
 }) {
@@ -859,7 +844,7 @@ export function NewInvestigations({
             <span className="text-xs text-[var(--color-ink-400)]">Moves to Previous at end of day</span>
           </div>
           {todayOrders.map((o) => (
-            <InvestigationCard key={o.id} order={o} udid={udid} readOnly={false} onView={setViewUrl} />
+            <InvestigationCard key={o.id} order={o} udid={udid} readOnly={false} canNote={canNote} onView={setViewUrl} />
           ))}
         </div>
       )}

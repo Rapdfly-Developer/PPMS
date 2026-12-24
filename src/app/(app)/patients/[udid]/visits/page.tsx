@@ -1,9 +1,15 @@
 import { closeEndedSessions } from "@/lib/sessionClose";
-import { requirePermission } from "@/lib/rbac";
+import { requirePermission, userCan } from "@/lib/rbac";
+import { visitRecordScope } from "@/lib/patient-access";
+import { loadIpdSummaries } from "@/lib/ipd-profile-summary";
+import { stayDays } from "@/lib/ipd-stay-days";
+import { loadStayEvents } from "@/lib/ipd-stay-events";
+import { istTodayStr } from "@/lib/ist";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { startOfDay } from "date-fns";
 import { VisitsListClient } from "./VisitsListClient";
+import { IpdSummaryRefresh } from "../IpdSummaryRefresh";
 import { DownloadAllButton } from "./DownloadAllButton";
 import { getNoShowRegistry, noShowScopeFor } from "@/lib/noShowRegistry";
 
@@ -22,10 +28,10 @@ export default async function PatientVisitsPage({
   searchParams,
 }: {
   params: Promise<{ udid: string }>;
-  searchParams: Promise<{ visitId?: string }>;
+  searchParams: Promise<{ visitId?: string; returnTo?: string }>;
 }) {
   const { udid } = await params;
-  const { visitId } = await searchParams;
+  const { visitId, returnTo } = await searchParams;
   const user = await requirePermission("patients.view");
   // Close any doctor session that has ended, so incomplete visits are up to date
   await closeEndedSessions();
@@ -116,6 +122,31 @@ export default async function PatientVisitsPage({
     noShowNumber: noShows.find((n) => n.visitId === v.id)!.number,
   }));
 
+  // IPD stays: the admission, OT and ward days all belong to the visit the patient was admitted from
+  const admissions = await prisma.ipdAdmission.findMany({
+    where: { visitId: { in: patient.visits.map((v) => v.id) } },
+    orderBy: { admittedOn: "asc" },
+    select: {
+      id: true, visitId: true, admittedOn: true, dischargedAt: true, status: true, ward: true, wardType: true, floor: true,
+      shiftedToOtAt: true, returnedFromOtAt: true,
+      otCase: { select: { begunAt: true, endedAt: true, abortedAt: true, shiftedToWardAt: true, dischargedFromOt: true } },
+    },
+  });
+  // Each day opens the doctor's notes written on it; the day of discharge opens the discharge summary
+  const ipdScope = userCan(user, "ipd.view") ? await visitRecordScope(user) : null;
+  const ipdStays = await Promise.all(admissions.map(async (a) => {
+    const days = stayDays(a);
+    // An aborted operation was not performed
+    const op = a.otCase?.abortedAt ? null : a.otCase?.begunAt;
+    const loaded = ipdScope ? await loadIpdSummaries(a.id, ipdScope) : null;
+    const events = ipdScope && loaded ? await loadStayEvents(a, patient.id, ipdScope) : [];
+    return {
+      admissionId: a.id, visitId: a.visitId, from: days[0].key, to: days[days.length - 1].key, discharged: !!a.dischargedAt, opDay: op ? istTodayStr(op) : null, days,
+      canView: !!loaded, events: events.filter((e) => days.some((d) => d.key === e.day)), notes: loaded?.notes ?? [],
+      discharge: loaded?.summary?.kind === "discharge" ? loaded.summary : null,
+    };
+  }));
+
   const totalVisits = pastVisits.length;
 
   return (
@@ -133,13 +164,16 @@ export default async function PatientVisitsPage({
         )}
       </div>
 
+      {ipdScope && ipdStays.length > 0 && <IpdSummaryRefresh />}
       <VisitsListClient
         visits={pastVisits}
         udid={udid}
         initialVisitId={visitId}
+        returnTo={returnTo && /^\/(?!\/)/.test(returnTo) ? returnTo : `/patients/${udid}`}
         incompleteVisits={incompleteVisits}
         noShows={noShows}
         futureApptDates={futureApptDates}
+        ipdStays={ipdStays}
       />
     </div>
   );

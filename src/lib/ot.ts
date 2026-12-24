@@ -8,7 +8,7 @@ export const ANAESTHESIA_DELAY_MIN = 5;
 /** Minutes allowed between End operation and Shift to ward before a reason is asked. */
 export const SHIFT_DELAY_MIN = 2;
 
-export type VerifyMap = Record<string, { by: string; at: string; /** Unfrozen in OT: a form that starts frozen there. */ open?: boolean }>;
+export type VerifyMap = Record<string, { by: string; at: string; /** Unfrozen in OT: a form that starts frozen there. */ open?: boolean; /** The surgery changed: opening the file does not freeze this form, it has to be checked and frozen by hand. */ recheck?: boolean }>;
 
 export interface OtCaseLike {
   verified: string | VerifyMap;
@@ -52,13 +52,12 @@ export function parseVerified(v: string | VerifyMap | null | undefined): VerifyM
 const frozenFromStart = (key: string) => key === "investigations" || key === "consents" || key === "nurse" || isCustomKey(key);
 
 /**
- * The forms frozen in OT. The ones with a freeze in the ward keep that one (FREEZABLE_KEYS); the Draft OT Notes are
- * frozen once verified; the rest are frozen unless they were unfrozen in OT.
+ * The forms frozen in OT. The ones with a freeze in the ward keep that one (FREEZABLE_KEYS);
+ * the rest are frozen unless they were unfrozen in OT. The Draft OT Notes are not among them (OT_DRAFT_TABS).
  */
 export function otVerified(v: string | VerifyMap | null | undefined, forms: { key: string; frozen: boolean; frozenBy?: string | null; frozenAt?: Date | string | null }[]): VerifyMap {
   const saved = parseVerified(v);
   const done: VerifyMap = {};
-  if (saved.otNotes) done.otNotes = saved.otNotes;
   for (const k of FREEZABLE_KEYS) {
     const f = forms.find((x) => x.key === k);
     if (f?.frozen) done[k] = { by: f.frozenBy ?? "", at: f.frozenAt ? new Date(f.frozenAt).toISOString() : "" };
@@ -68,6 +67,12 @@ export function otVerified(v: string | VerifyMap | null | undefined, forms: { ke
   }
   return done;
 }
+
+/** Of the forms left open, those to freeze when the file is opened again: not the ones to check again after the surgery changed. */
+export const freezeOnOpen = (v: string | VerifyMap | null | undefined, open: string[]): string[] => {
+  const saved = parseVerified(v);
+  return open.filter((k) => !saved[k]?.recheck);
+};
 
 /** The saved map after a form is frozen (verified) or unfrozen in OT. */
 export function withOtFreeze(v: string | null, key: string, frozen: boolean, by: string): VerifyMap {
@@ -255,6 +260,41 @@ export function abortText(a: { at: string; step: string; reason: string }): stri
   return `Operation ABORTED at ${fmtIst(a.at)} at step: ${a.step.trim() || "-"}. Reason: ${a.reason.trim() || "-"}.`;
 }
 
+const oneLine = (x: string) => x.trim().replace(/\s*\n\s*/g, "; ");
+
+/** An eventful operation in the notes' Events / complications, a line for each detail entered. */
+export function eventLines(o: OtOutcome | null): string[] {
+  if (!o?.eventful) return [];
+  return ([["Reason", o.reason], ["At step", o.step], ["Intra-op management", o.intraOp], ["Post-op management", o.postOp]] as const)
+    .filter(([, x]) => x?.trim()).map(([k, x]) => `${k}: ${oneLine(x)}`);
+}
+
+/**
+ * The notes with the status of the operation written into them. What the earlier status (`before`) wrote is
+ * replaced; everything typed by hand stays.
+ */
+export function withOutcome(n: OtNotesCopy, before: OtOutcome | null, o: OtOutcome | null): OtNotesCopy {
+  // The same status saved again: lines corrected by hand since are left alone
+  if (before && o && before.eventful === o.eventful && eventLines(before).join("\n") === eventLines(o).join("\n")) return n;
+  const intra = (x: OtOutcome | null) => (x?.eventful && x.intraOp.trim() ? [`Intra-op management: ${oneLine(x.intraOp)}`] : []);
+  const post = (x: OtOutcome | null) => (x?.eventful && x.postOp.trim() ? [`Post-op management: ${oneLine(x.postOp)}`] : []);
+  // Notes saved before each detail had its own line
+  const legacy = before?.eventful ? [[before.reason.trim(), before.step.trim() && `at step: ${before.step.trim()}`].filter(Boolean).join(", ")] : [];
+  const without = (text: string | undefined, lines: string[]) => (text ?? "").split("\n").filter((l) => l.trim() && !lines.includes(l.trim())).join("\n");
+  const join = (...x: string[]) => x.filter((l) => l.trim()).join("\n");
+  const own = without(n.complications, [...eventLines(before), ...legacy, "None"]);
+  const next: OtNotesCopy = {
+    ...n,
+    complications: join(...eventLines(o), own) || "None",
+    findings: join(without(n.findings, intra(before)), ...intra(o)),
+    instructions: join(...post(o), without(n.instructions, post(before))),
+    result: o?.eventful ? "EVENTFUL" : "UNEVENTFUL",
+  };
+  if (o?.eventful) next.event = { reason: o.reason, step: o.step, intraOp: o.intraOp, postOp: o.postOp };
+  else delete next.event;
+  return next;
+}
+
 /**
  * The OT notes from the IPD draft with the eventful / abort details imported:
  * complications, intra-op findings and post-op instructions are filled from them.
@@ -276,17 +316,5 @@ export function buildOtNotesCopy(draft: OtNotesData, x: {
       abort: x.abort,
     };
   }
-  const o = x.outcome;
-  if (o?.eventful) {
-    return {
-      ...base,
-      complications: [o.reason.trim(), o.step.trim() && `at step: ${o.step.trim()}`].filter(Boolean).join(", ") || base.complications,
-      findings: [base.findings?.trim(), o.intraOp.trim() && `Intra-op management: ${o.intraOp.trim()}`].filter(Boolean).join("\n"),
-      instructions: [o.postOp.trim() && `Post-op management: ${o.postOp.trim()}`, base.instructions?.trim()].filter(Boolean).join("\n"),
-      result: "EVENTFUL",
-      times: x.times,
-      event: { reason: o.reason, step: o.step, intraOp: o.intraOp, postOp: o.postOp },
-    };
-  }
-  return { ...base, complications: base.complications?.trim() || "None", result: "UNEVENTFUL", times: x.times };
+  return withOutcome({ ...base, result: "UNEVENTFUL", times: x.times }, null, x.outcome);
 }

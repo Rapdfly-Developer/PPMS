@@ -19,7 +19,7 @@ type Colour = keyof typeof COLOURS;
 /** One icon and colour per module, the same wherever the module is named. The front desk modules share one colour. */
 const MODULES: Record<string, { icon: LucideIcon; colour: Colour }> = {
   Appointments: { icon: CalendarPlus, colour: "reception" },
-  OPD: { icon: ClipboardList, colour: "reception" },
+  "Today's Queue": { icon: ClipboardList, colour: "reception" },
   "Follow Ups": { icon: RotateCcw, colour: "reception" },
   Counselling: { icon: MessagesSquare, colour: "counselling" },
   EMR: { icon: Eye, colour: "emr" },

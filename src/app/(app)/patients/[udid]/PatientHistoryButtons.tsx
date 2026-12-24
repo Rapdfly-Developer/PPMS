@@ -16,11 +16,11 @@ import { INV_CATALOG } from "@/lib/investigation-catalog";
 import { ORDER_PRIORITIES, LATERALITY } from "@/lib/constants";
 import { INV_IN_VIEW_OF_DEFAULTS } from "@/lib/investigation-keywords";
 import { FAVES_KEY, SESSION_KEY } from "@/app/(app)/emr/[udid]/InvestigationsTab";
-import { addInvestigationOrder, attachResult, deleteInvestigationOrder, updateInvestigationDoctorNotes, removeResult, addExtraResult, removeExtraResult } from "@/app/(app)/emr/[udid]/actions";
+import { addInvestigationOrder, attachResult, deleteInvestigationOrder, removeResult, addExtraResult, removeExtraResult } from "@/app/(app)/emr/[udid]/actions";
 import { ReportFilesMenu } from "@/components/emr/ReportFilesMenu";
 import { parseExtraResults, type ExtraResult } from "@/lib/investigation-extra-results";
 import { KeywordInput } from "@/components/emr/KeywordField";
-import { INV_DOCTOR_NOTE_DEFAULTS } from "@/lib/investigation-keywords";
+import { InvestigationNote } from "@/components/emr/InvestigationNote";
 import { TimeStampButton } from "./PatientTimeline";
 import { medicationLaterality } from "@/lib/medication-laterality";
 
@@ -151,27 +151,6 @@ function InvOrderRow({ o, udid, onView, perms }: {
   const frozen = new Date() > addMonths(new Date(o.createdAt), INV_FREEZE_MONTHS);
   const canUpload = perms.upload && !frozen;
   const canRemove = perms.remove && !frozen;
-  const canNote   = perms.notes && !frozen;
-
-  // Doctor's notes save on their own shortly after typing stops
-  const [doctorNotes, setDoctorNotes] = useState(o.doctorNotes ?? "");
-  const savedNotes = useRef(o.doctorNotes ?? "");
-  const latestNotes = useRef(doctorNotes);
-  latestNotes.current = doctorNotes;
-  useEffect(() => {
-    if (!canNote || doctorNotes === savedNotes.current) return;
-    const timer = setTimeout(() => {
-      savedNotes.current = doctorNotes;
-      void updateInvestigationDoctorNotes(o.id, udid, doctorNotes);
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [doctorNotes, canNote, o.id, udid]);
-  useEffect(() => () => {
-    if (canNote && latestNotes.current !== savedNotes.current) {
-      void updateInvestigationDoctorNotes(o.id, udid, latestNotes.current);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function uploadFile(file: File) {
     setUploading(true); setUploadError("");
@@ -227,20 +206,16 @@ function InvOrderRow({ o, udid, onView, perms }: {
         <div className="min-w-[10rem] flex-[1.3]">
           {!hasFile ? (
             <div className={`${cell} border-dashed bg-white text-[var(--color-ink-300)] italic`}>Report pending</div>
-          ) : canNote ? (
-            <KeywordInput
-              compact
-              fieldKey={`inv_doctor_notes:${o.testName}`}
-              value={doctorNotes}
-              onChange={setDoctorNotes}
-              builtIns={INV_DOCTOR_NOTE_DEFAULTS[o.testName]}
-              placeholder="Doctor's notes"
-              className="block min-h-8 w-full overflow-hidden rounded-lg border border-[var(--color-border)] bg-white px-2.5 py-1.5 text-label leading-5 focus:outline-none focus:ring-1 focus:ring-[var(--color-primary-400)] placeholder:text-[var(--color-ink-300)]"
-            />
           ) : (
-            <div className={cell} title={doctorNotes}>
-              <span className="min-w-0 whitespace-pre-wrap break-words"><span className="text-[var(--color-ink-400)]">Notes: </span>{doctorNotes}</span>
-            </div>
+            <InvestigationNote
+              compact
+              orderId={o.id}
+              testName={o.testName}
+              note={o.doctorNotes}
+              canEdit={perms.notes}
+              inputClassName="block min-h-8 w-full overflow-hidden rounded-lg border border-[var(--color-border)] bg-white px-2.5 py-1.5 text-label leading-5 focus:outline-none focus:ring-1 focus:ring-[var(--color-primary-400)] placeholder:text-[var(--color-ink-300)]"
+              boxClassName={cell}
+            />
           )}
         </div>
 
@@ -253,7 +228,7 @@ function InvOrderRow({ o, udid, onView, perms }: {
 
         <div className="ml-auto flex shrink-0 items-center justify-end gap-1 lg:ml-0">
           {frozen && (
-            <span title={`Frozen: ordered more than ${INV_FREEZE_MONTHS} months ago, no changes can be made.`} className="text-[var(--color-ink-300)]"><Lock size={12} /></span>
+            <span title={`Frozen: ordered more than ${INV_FREEZE_MONTHS} months ago, ${hasFile ? "only the doctor's notes can be changed" : "no changes can be made"}.`} className="text-[var(--color-ink-300)]"><Lock size={12} /></span>
           )}
           {!hasFile ? (
             <>

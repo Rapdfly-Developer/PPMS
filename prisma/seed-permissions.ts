@@ -12,10 +12,10 @@ const prisma = new PrismaClient();
 
 const ALL_PERMISSIONS: { key: string; label: string }[] = [
   { key: "dashboard.view",        label: "View Dashboard" },
-  { key: "opd.view",              label: "View OPD" },
+  { key: "opd.view",              label: "View Today's Queue" },
   { key: "opd.walkin.create",     label: "Create Walk-in" },
-  { key: "opd.queue.manage",      label: "Manage OPD Queue" },
-  { key: "opd.dispense",          label: "Dispense from OPD" },
+  { key: "opd.queue.manage",      label: "Manage Today's Queue" },
+  { key: "opd.dispense",          label: "Dispense from Today's Queue" },
   { key: "patients.view",         label: "View Patients" },
   { key: "patients.create",       label: "Register Patients" },
   { key: "patients.edit",         label: "Edit Patient Info" },

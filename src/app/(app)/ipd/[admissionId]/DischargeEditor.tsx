@@ -2,29 +2,30 @@
 
 import { toDateDay } from "@/lib/ist";
 import { Fragment, useRef, useState } from "react";
-import { DISCHARGE_SECTIONS, DEFAULT_DISCHARGE_TABS, layoutOf, placedSections, type DischargeLayout } from "@/lib/ipd";
-import { Activity, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Clock, ClipboardList, Eye, FileText, FlaskConical, HeartPulse, Pill, Plus, RefreshCw, Scissors, ShieldCheck, Stethoscope, Trash2, X, type LucideIcon } from "lucide-react";
-import { fileHref } from "@/lib/file-href";
+import { layoutOf, type DischargeLayout } from "@/lib/ipd";
+import { Activity, AlertTriangle, CalendarClock, ClipboardList, Eye, FileText, FlaskConical, HeartPulse, Pill, Plus, RefreshCw, Scissors, ShieldCheck, Stethoscope, Trash2, X, type LucideIcon } from "lucide-react";
+import { InvestigationsForm, type FileInfo } from "./IpdForms";
 import { ChipRow, SuggestField, removeLine } from "./customOptions";
 import { FIELD_OPTIONS as FO, type FieldOptions } from "@/lib/ipd-field-options";
-import { DISCHARGE_TYPES, courseFromFile, durationEnd, invListFromOrders, medsFromDrugs, type DischargeData, type DischargeMed } from "@/lib/ipd";
+import { DISCHARGE_TYPES, courseFromFile, durationEnd, invListFromOrders, medsFromDrugs, parseEvents, type DischargeData, type DischargeMed } from "@/lib/ipd";
 import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { CourseTimeline } from "./CourseTimeline";
 import { WeekdayHint } from "@/components/ui/WeekdayHint";
 import { MedicationEntry } from "@/components/emr/MedicationEntry";
 import { ROUTE_OPTIONS } from "@/app/(app)/emr/[udid]/PlanTab";
-import { EmrSummaryView, EMR_SUMMARY_SECTIONS, presetSections, type LatestVisit } from "./EmrSummaryView";
-import { fromLastNote, type EmrSummaryMode, type LastDoctorNote, type NoteSummaryMode } from "@/lib/ipd";
-import { NoteSummaryFixed } from "./NoteSummary";
+import { ophthalOfNote, withLastNote, type LastDoctorNote } from "@/lib/ipd";
+import { AdmissionOphthalView, DischargeOphthalView } from "./AdmissionOphthalView";
 import { DischargePrintButton } from "./DischargePrintPreview";
 import type { DischargeHeader } from "./DischargeDocument";
 import { drName } from "@/lib/doctor-name";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 /* ── Styling ───────────────────────────────────────────────────────────── */
 
-const inputCls = "w-full rounded-lg border border-[var(--color-border)] bg-white px-2.5 py-1 text-[13px] text-[var(--color-ink-800)] placeholder:text-[var(--color-ink-300)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-300)] focus:border-[var(--color-primary-400)] disabled:border-transparent disabled:bg-transparent disabled:px-0 disabled:shadow-none disabled:resize-none disabled:appearance-none disabled:opacity-100 disabled:cursor-default disabled:[&::-webkit-calendar-picker-indicator]:hidden";
-const tileCls = "rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 px-3.5 py-2.5";
-const tileLbl = "mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-400)]";
+// "!" on the border colours: globals.css gives every element a grey border colour that wins otherwise
+const inputCls = "w-full rounded-lg border !border-transparent bg-[#F6FAFA] transition-colors enabled:hover:!border-[var(--color-border)] focus:bg-white px-2.5 py-1 text-[13px] text-[var(--color-ink-800)] placeholder:text-[var(--color-ink-300)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-300)] focus:!border-[var(--color-primary-400)] disabled:bg-transparent disabled:px-0 disabled:shadow-none disabled:resize-none disabled:appearance-none disabled:opacity-100 disabled:cursor-default disabled:[&::-webkit-calendar-picker-indicator]:hidden";
+const tileCls = "px-3";
+const tileLbl = "text-[10.5px] font-bold uppercase tracking-wider text-[var(--color-ink-400)]";
 const linkBtn = "inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary-700)] hover:underline";
 const thCls = "px-3 py-1.5 text-left text-[11px] font-semibold text-[var(--color-ink-500)]";
 
@@ -39,8 +40,9 @@ export interface DischargeContext {
   /** The draft built from the file, used to fill a section when it is added. */
   draft: DischargeData;
   canPrint: boolean;
-  /** The patient's latest EMR visit, for the EMR summary section. */
-  latestVisit: LatestVisit | null;
+  /** The patient file, for its Investigation Reports. */
+  file: FileInfo;
+  canNote: boolean;
   /** The last doctor's note before discharge: Condition at discharge, and where medicines, advice and follow-up come from. */
   lastNote: LastDoctorNote | null;
   /** The print's letterhead and patient band, for Print (preview). */
@@ -48,23 +50,16 @@ export interface DischargeContext {
 }
 
 const rows = (s: string, min = 2) => Math.max(min, Math.min(12, s.split("\n").length + 1));
-const fmtDayTime = (iso: string) => toDateDay(new Date(iso), "en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
-const INV_PRIORITY: Record<string, string> = {
-  ROUTINE: "bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]",
-  URGENT: "bg-[var(--color-accent-100)] text-[var(--color-accent-600)]",
-  STAT: "bg-[var(--color-danger-100)] text-[var(--color-danger-600)]",
-};
 const fmtDay = (iso: string) => toDateDay(new Date(iso), "en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000);
 const plusDays = (n: number) => { const d = istToday(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const plusMonths = (n: number) => { const d = istToday(); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
 
-const CONDITION_PICKS = ["Stable, ambulatory", "Stable", "Fair", "Shifted on request"];
 const FOLLOW_PICKS = ["Post-operative review", "IOP check", "Suture removal", "Refraction / glasses"];
 
 /* ── Building blocks ───────────────────────────────────────────────────── */
 // Compact cells: a small label above its field, two cells per line on wide
-// screens (long ones span both). Keyword chips sit directly under their field.
+// screens (long ones span both). Keyword chips sit under a field while it is empty.
 
 const cellCls = "min-w-0";
 /** A value shown as plain text (not a box) when it can't be edited. */
@@ -75,7 +70,6 @@ const span2 = "lg:col-span-2";
 /** A group of cells, with a quiet heading (and an optional action) above. */
 const BLOCK_ICONS: Record<string, LucideIcon> = {
   "Complaints and diagnosis": Stethoscope,
-  "Ophthal summary": Eye,
   "Examination on admission": Eye,
   "Investigations": FlaskConical,
   "Procedure": Scissors,
@@ -92,15 +86,15 @@ function Block({ title, action, children, bare }: { n?: number; title: string; a
   const Icon = BLOCK_ICONS[title] ?? FileText;
   if (bare) return <section className="grid grid-cols-1 gap-x-5 gap-y-3 lg:grid-cols-2">{children}</section>;
   return (
-    <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60 px-4 py-2">
+    <section className="flat-box overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
+      <div className="flat-head flex items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60 px-4 py-2">
         <h3 className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--color-ink-800)]">
           <span className="grid h-6 w-6 place-items-center rounded-lg bg-white text-[var(--color-primary-700)] ring-1 ring-[var(--color-border)]"><Icon size={13} /></span>
           {title}
         </h3>
         {action}
       </div>
-      <div className="grid grid-cols-1 gap-x-5 gap-y-3 p-4 lg:grid-cols-2">{children}</div>
+      <div className="flat-body grid grid-cols-1 gap-x-5 gap-y-3 p-4 lg:grid-cols-2">{children}</div>
     </section>
   );
 }
@@ -116,9 +110,9 @@ function Row({ label, children, wide, plain }: { label: string; children: React.
     );
   }
   return (
-    <div className={`${cellCls} ${wide ? span2 : ""}`}>
-      <label className={cellLbl}>{label}</label>
-      {children}
+    <div className={`${cellCls} ${wide ? span2 : ""} sm:flex sm:items-start sm:gap-3`}>
+      <label className={`${cellLbl} sm:mb-0 sm:w-36 sm:shrink-0 sm:pt-1.5`}>{label}</label>
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }
@@ -139,7 +133,7 @@ const addLine = (value: string, pick: string) =>
 
 function Area({ label, value, onChange, editable, placeholder, min = 2, opts, wide = true }: {
   label?: string; value: string; onChange: (v: string) => void; editable: boolean; placeholder?: string; min?: number;
-  /** Keyword chips with "+ Custom" and a type-ahead list, under the box. */
+  /** A type-ahead list, and keyword chips with "+ Custom" while the box is empty. */
   opts?: FieldOptions; wide?: boolean;
 }) {
   if (!editable) { const t = <Plain v={value} />; return label ? <Row plain label={label} wide={wide}>{t}</Row> : <div className={`${cellCls} ${span2}`}>{t}</div>; }
@@ -151,7 +145,7 @@ function Area({ label, value, onChange, editable, placeholder, min = 2, opts, wi
       <SuggestField storeKey={opts.storeKey} builtIns={opts.builtIns} value={value} onChange={onChange} disabled={!editable}>
         {(sp) => area(sp)}
       </SuggestField>
-      {editable && <div className="mt-1.5"><ChipRow storeKey={opts.storeKey} builtIns={opts.builtIns} prefix="+ " isOn={(x) => value.split("\n").some((l) => l.trim() === x)} onPick={(x) => onChange(addLine(value, x))} onRemove={(x) => onChange(removeLine(value, x))} limit={6} /></div>}
+      {editable && !value.trim() && <div className="mt-1.5"><ChipRow storeKey={opts.storeKey} builtIns={opts.builtIns} prefix="+ " isOn={(x) => value.split("\n").some((l) => l.trim() === x)} onPick={(x) => onChange(addLine(value, x))} onRemove={(x) => onChange(removeLine(value, x))} limit={6} /></div>}
     </div>
   ) : area();
   return label ? <Row label={label} wide={wide}>{box}</Row> : <div className={`${cellCls} ${span2}`}>{box}</div>;
@@ -160,7 +154,7 @@ function Area({ label, value, onChange, editable, placeholder, min = 2, opts, wi
 /** A field with type-ahead suggestions and quick-pick buttons under it; "+ Custom" adds your own. */
 function PickField({ label, storeKey, options, value, onChange, editable, placeholder, wide, chips = true }: {
   label: string; storeKey: string; options: string[]; value: string; onChange: (v: string) => void; editable: boolean; placeholder?: string; wide?: boolean;
-  /** Quick-pick buttons under the field (the type-ahead list stays either way). */
+  /** Quick-pick buttons while the field is empty (the type-ahead list stays either way). */
   chips?: boolean;
 }) {
   if (!editable) return <Row plain label={label} wide={wide}><Plain v={value} /></Row>;
@@ -169,7 +163,7 @@ function PickField({ label, storeKey, options, value, onChange, editable, placeh
       <SuggestField storeKey={storeKey} builtIns={options} value={value} onChange={onChange} apply={(_, pick) => pick} disabled={!editable} className="relative min-w-0">
         {(sp) => <input {...sp} value={value} disabled={!editable} onChange={(e) => onChange(e.target.value)} placeholder={editable ? placeholder : "-"} className={`${inputCls} w-full`} />}
       </SuggestField>
-      {chips && <Picks storeKey={storeKey} options={options} value={value} onPick={onChange} editable={editable} />}
+      {chips && !value.trim() && <Picks storeKey={storeKey} options={options} value={value} onPick={onChange} editable={editable} />}
     </Row>
   );
 }
@@ -255,24 +249,59 @@ function CourseList({ value, onChange, editable, opts }: { value: string; onChan
   );
 }
 
-/** Vision and IOP for each eye on one line: Vision RE, Vision LE, IOP RE, IOP LE. */
-function EyeGrid({ editable, cells }: { editable: boolean; cells: { label: string; re: string; le: string; onRe: (v: string) => void; onLe: (v: string) => void; ph: [string, string]; numeric?: RegExp }[] }) {
+/** How the operation went: Uneventful, or every detail recorded in OT under its own name. */
+function OperationEvents({ text }: { text: string }) {
+  const { eventful, facts, other } = parseEvents(text);
+  if (!eventful) return <span className="mt-2.5 inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-800">Uneventful</span>;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      {cells.map((c) => (
-        <div key={c.label} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 p-3">
-          <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">{c.label}</p>
-          <div className="grid grid-cols-2 gap-3">
-            {([["RE", c.re, c.onRe, c.ph[0]], ["LE", c.le, c.onLe, c.ph[1]]] as [string, string, (v: string) => void, string][]).map(([eye, value, onChange, ph]) => (
-              <div key={eye} className="min-w-0">
-                <label className={cellLbl}>{eye}</label>
-                {!editable ? <Plain v={value} /> : <input value={value} inputMode={c.numeric ? "decimal" : undefined} onChange={(e) => { if (!c.numeric || c.numeric.test(e.target.value)) onChange(e.target.value); }} placeholder={ph} className={`${inputCls} bg-white`} />}
-              </div>
-            ))}
+    <div className="mt-3">
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11.5px] font-semibold text-amber-900"><AlertTriangle size={12} /> Eventful</span>
+      <dl className="mt-2 grid grid-cols-1 gap-x-8 gap-y-1.5 text-[13px] sm:grid-cols-2">
+        {facts.map((x, i) => (
+          <div key={i} className="flex items-baseline gap-2">
+            <dt className="shrink-0 text-[var(--color-ink-500)]">{x.label}</dt>
+            <dd className="min-w-0 font-semibold text-[var(--color-ink-900)]">{x.value}</dd>
           </div>
-        </div>
-      ))}
+        ))}
+        {other.length > 0 && (
+          <div className="flex items-baseline gap-2 sm:col-span-2">
+            <dt className="shrink-0 text-[var(--color-ink-500)]">{facts.length ? "Also" : "Events"}</dt>
+            <dd className="min-w-0 whitespace-pre-line font-semibold text-[var(--color-ink-900)]">{other.join("\n")}</dd>
+          </div>
+        )}
+      </dl>
     </div>
+  );
+}
+
+/** The plan's advice, one point to a line. */
+function PlanLines({ value, empty }: { value: string; empty: string }) {
+  const list = value.split("\n").map((l) => l.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean);
+  if (list.length === 0) return <p className="text-sm text-[var(--color-ink-400)]">{empty}</p>;
+  return <ul className="list-disc space-y-1 pl-4 text-[13px] leading-snug text-[var(--color-ink-900)] marker:text-[var(--color-ink-300)]">{list.map((l, i) => <li key={i}>{l}</li>)}</ul>;
+}
+
+/** The plan's medicines, read only: the name, then how to take it on the line below. */
+function PlanMeds({ meds, fromNote, dischargeDate }: { meds: DischargeMed[]; fromNote: boolean; dischargeDate: string }) {
+  if (meds.length === 0) return <p className="text-sm text-[var(--color-ink-400)]">{fromNote ? "No medicines in the latest doctor's note." : "No medicines prescribed."}</p>;
+  return (
+    <ol className="space-y-2 text-[13px]">
+      {meds.map((m, i) => {
+        const until = durationEnd(m.duration, dischargeDate);
+        const how = [m.dose, m.frequency, m.route, m.duration && `${m.duration}${until ? ` (${until})` : ""}`].filter(Boolean).join(" · ");
+        const extra = (m.instructions ?? "").split("\n").map((l) => l.replace(/^[•\-*]\s*/, "").replace(/\s•\s/g, " ").trim()).filter(Boolean).join("; ");
+        return (
+          <li key={i} className="flex gap-2.5">
+            <span className="w-5 shrink-0 text-right tabular-nums text-[var(--color-ink-400)]">{i + 1}.</span>
+            <div className="min-w-0">
+              <p className="font-semibold text-[var(--color-ink-900)]">{m.eye && <span className="mr-1.5 text-[var(--color-primary-700)]">{m.eye}</span>}{m.name}</p>
+              {how && <p className="text-[var(--color-ink-600)]">{how}</p>}
+              {extra && <p className="italic text-[var(--color-ink-500)]">{extra}</p>}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -285,145 +314,39 @@ const stamp = (v: string) => {
   return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 };
 
-export function DischargeEditor({ value: s, onChange, editable, ctx }: {
+export function DischargeEditor({ value: s, onChange, editable, ctx, onClear }: {
+  /** Set when there are edits to clear: starts the summary fresh, after asking. Returns an error, if any. */
+  onClear?: () => Promise<string | undefined>;
   value: DischargeData; onChange: (v: DischargeData) => void; editable: boolean; ctx: DischargeContext;
 }) {
   const set = <K extends keyof DischargeData>(k: K, v: DischargeData[K]) => onChange({ ...s, [k]: v });
-  const setIn = <K extends "findings" | "procedure" | "condition">(k: K, f: keyof DischargeData[K], v: string) => onChange({ ...s, [k]: { ...s[k], [f]: v } });
   const setMed = (i: number, f: keyof DischargeMed, v: string) => set("meds", s.meds.map((m, j) => (j === i ? { ...m, [f]: v } : m)));
   const showProcedure = ctx.surgical || !!s.procedure.name;
   const layout = layoutOf(s);
   const setLayout = (l: DischargeLayout) => onChange({ ...s, layout: l });
   const [stepRaw, setStep] = useState(0);
+  const [askClear, setAskClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState("");
+  const clear = async () => {
+    setAskClear(false); setClearing(true); setClearError("");
+    const err = await onClear?.();
+    setClearing(false); setClearError(err ?? "");
+  };
   const step = Math.max(0, Math.min(stepRaw, layout.tabs.length - 1));
-  const last = layout.tabs.length - 1;
   const curTab = layout.tabs[step];
-  const [ask, setAsk] = useState<null | { kind: "tab" | "section"; id: string }>(null);
-  const [addTab, setAddTab] = useState(false);
-  const [addSec, setAddSec] = useState(false);
-  const [newTabName, setNewTabName] = useState("");
-  const [newSecName, setNewSecName] = useState("");
-  const placed = placedSections(layout);
-  const available = Object.keys(DISCHARGE_SECTIONS).filter((id) => !placed.has(id) && !(id === "procedure" && !showProcedure));
-  const missingTabs = DEFAULT_DISCHARGE_TABS.filter((t) => !layout.tabs.some((x) => x.id === t.id));
 
-  /** The data a section shows, taken from the file again, when it is added. */
-  const fillOf = (id: string): Partial<DischargeData> => {
-    const d = ctx.draft;
-    switch (id) {
-      case "discharge": return { consultant: d.consultant };
-      case "diagnosis": return { diagnosis: d.diagnosis, complaints: d.complaints, history: d.history, allergies: d.allergies };
-      case "exam": return { findings: d.findings };
-      case "investigations": return { invList: invListFromOrders(ctx.orders), investigations: d.investigations };
-      case "procedure": return { procedure: d.procedure };
-      case "course": return { course: courseFromFile({ admittedOn: ctx.admittedOn, doctor: s.consultant, typeText: ctx.typeText, procedure: d.procedure, orders: ctx.orders, doctorNotes: ctx.doctorNotes }) };
-      case "condition": return { condition: d.condition };
-      case "meds": return { meds: ctx.lastNote ? fromLastNote(ctx.lastNote.copy).meds ?? medsFromDrugs(ctx.drugs) : medsFromDrugs(ctx.drugs) };
-      case "advice": return { advice: d.advice, warning: d.warning };
-      case "followup": return { followUpDate: d.followUpDate, followUpNote: d.followUpNote };
-      case "emrSummary": return { emrSummary: { mode: "long", sections: presetSections("long") } };
-      default: return {};
-    }
-  };
-  const withTab = (fn: (t: DischargeLayout["tabs"][number]) => DischargeLayout["tabs"][number]) => layout.tabs.map((t, i) => (i === step ? fn(t) : t));
-  const addSection = (id: string) => { onChange({ ...s, ...fillOf(id), layout: { ...layout, tabs: withTab((t) => ({ ...t, sections: [...t.sections, id] })) } }); setAddSec(false); };
-  const addCustomSection = () => {
-    const title = newSecName.trim(); if (!title) return;
-    const cid = Math.random().toString(36).slice(2, 8);
-    setLayout({ tabs: withTab((t) => ({ ...t, sections: [...t.sections, "c:" + cid] })), custom: [...layout.custom, { id: cid, title, text: "" }] });
-    setNewSecName(""); setAddSec(false);
-  };
-  const removeSection = (id: string) => {
-    setLayout({ tabs: layout.tabs.map((t) => ({ ...t, sections: t.sections.filter((x) => x !== id) })), custom: layout.custom.filter((c) => "c:" + c.id !== id) });
-    setAsk(null);
-  };
-  const removeTab = (id: string) => {
-    if (layout.tabs.length <= 1) return;
-    const gone = layout.tabs.find((t) => t.id === id);
-    setLayout({ tabs: layout.tabs.filter((t) => t.id !== id), custom: layout.custom.filter((c) => !gone?.sections.includes("c:" + c.id)) });
-    setAsk(null); setStep(0);
-  };
-  const addPresetTab = (t: DischargeLayout["tabs"][number]) => {
-    const secs = t.sections.filter((id) => !placed.has(id) && !(id === "procedure" && !showProcedure));
-    const fill = secs.reduce<Partial<DischargeData>>((acc, id) => ({ ...acc, ...fillOf(id) }), {});
-    onChange({ ...s, ...fill, layout: { ...layout, tabs: [...layout.tabs, { ...t, sections: secs }] } });
-    setStep(layout.tabs.length); setAddTab(false);
-  };
-  const addBlankTab = () => {
-    const name = newTabName.trim(); if (!name) return;
-    setLayout({ ...layout, tabs: [...layout.tabs, { id: "t-" + Math.random().toString(36).slice(2, 8), name, sections: [] }] });
-    setStep(layout.tabs.length); setNewTabName(""); setAddTab(false);
-  };
-
-  // Investigations in the summary, each with its order, grouped by the day it was ordered
-  const invGroups = (() => {
-    const map = new Map<string, { r: NonNullable<DischargeData["invList"]>[number]; o: DischargeContext["orders"][number] | undefined }[]>();
-    for (const r of s.invList ?? []) {
-      const o = ctx.orders.find((x) => x.id === r.id);
-      const k = o ? fmtDay(o.createdAt) : r.ordered ? fmtDay(r.ordered) : "Date not recorded";
-      map.set(k, [...(map.get(k) ?? []), { r, o }]);
-    }
-    return [...map.entries()];
-  })();
-
-  // The last doctor's note: how Condition at discharge shows it, and what it gives medicines, advice and follow-up
-  const noteMode: NoteSummaryMode = s.conditionSummary ?? "summary";
-  const lastFill = ctx.lastNote ? fromLastNote(ctx.lastNote.copy) : null;
-
-  // EMR summary: Long until the doctor picks; Custom starts from the ticks of the summary it was on
-  const emr = s.emrSummary ?? { mode: "long" as EmrSummaryMode, sections: presetSections("long") };
-  const setEmrMode = (mode: EmrSummaryMode) =>
-    set("emrSummary", { mode, sections: mode === "custom" ? (emr.mode === "custom" ? emr.sections : presetSections(emr.mode)) : presetSections(mode) });
-  const toggleEmrSection = (id: string) =>
-    set("emrSummary", { mode: "custom", sections: emr.sections.includes(id) ? emr.sections.filter((x) => x !== id) : [...emr.sections, id] });
+  // The last doctor's note: the condition at discharge, and what it gives medicines, advice and follow-up
+  const atDischarge = ophthalOfNote(ctx.lastNote);
+  // Medicines, advice and follow-up are that note's plan, read only; without a signed note they are typed here
+  const plan = ctx.signed ? s : withLastNote(s, ctx.lastNote);
+  const ownPlan = editable && !ctx.lastNote;
 
   const sections: Record<string, React.ReactNode> = {
-    emrSummary: (
-<Block title="Ophthal summary"
-              action={
-                <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] bg-white p-0.5">
-                  {(["short", "long", "custom"] as const).map((m) => (
-                    <button key={m} type="button" disabled={!editable} onClick={() => setEmrMode(m)}
-                      className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-default ${emr.mode === m ? "bg-[var(--color-primary-600)] text-white" : "text-[var(--color-ink-600)] enabled:hover:bg-[var(--color-surface-sunken)]"}`}>
-                      {m === "short" ? "Short" : m === "long" ? "Long" : "Custom"}
-                    </button>
-                  ))}
-                </div>
-              }>
-              <div className={span2}>
-                {!ctx.latestVisit ? <p className="text-sm text-[var(--color-ink-400)]">No EMR visit found for this patient.</p> : (
-                  <>
-                    <p className="mb-3 text-[11.5px] font-semibold text-[var(--color-ink-500)]">Latest EMR visit · {fmtDay(ctx.latestVisit.date)}</p>
-                    {emr.mode === "custom" && editable && (
-                      <div className="mb-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 p-3">
-                        <div className="mb-2 flex flex-wrap items-center gap-2">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Sections to include</p>
-                          <button type="button" onClick={() => set("emrSummary", { mode: "custom", sections: presetSections("short") })} className={linkBtn}>Start from Short</button>
-                          <button type="button" onClick={() => set("emrSummary", { mode: "custom", sections: presetSections("long") })} className={linkBtn}>Start from Long</button>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {EMR_SUMMARY_SECTIONS.map((x) => {
-                            const on = emr.sections.includes(x.id);
-                            return (
-                              <button key={x.id} type="button" onClick={() => toggleEmrSection(x.id)}
-                                className={`rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition ${on ? "border-[var(--color-primary-500)] bg-[var(--color-primary-50)] text-[var(--color-primary-800)]" : "border-[var(--color-border)] bg-white text-[var(--color-ink-500)] hover:border-[var(--color-primary-300)]"}`}>
-                                {on ? "✓ " : ""}{x.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                    <EmrSummaryView visit={ctx.latestVisit} mode={emr.mode} sections={emr.sections} />
-                  </>
-                )}
-              </div>
-            </Block>
-    ),
     discharge: (
 <Block title="Discharge" bare>
               {/* Type of discharge on the first line, then the date and the consultant */}
-              <div className={`${span2} ${tileCls}`}>
+              <div className={`${span2} ${tileCls} flex flex-wrap items-center gap-x-3 gap-y-1`}>
                 <p className={tileLbl}>Type of discharge</p>
                 <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] bg-white p-0.5">
                   {DISCHARGE_TYPES.map((t) => (
@@ -433,109 +356,72 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
                     </button>
                   ))}
                 </div>
-                {s.dischargeType === "REFERRED" && <div className="mt-3"><PickField storeKey={FO.dcReferredTo.storeKey} options={[...FO.dcReferredTo.builtIns]} label="Referred to" value={s.referredTo} onChange={(v) => set("referredTo", v)} editable={editable} placeholder="Hospital / doctor" wide /></div>}
+                {s.dischargeType === "REFERRED" && <div className="mt-2 w-full"><PickField storeKey={FO.dcReferredTo.storeKey} options={[...FO.dcReferredTo.builtIns]} label="Referred to" value={s.referredTo} onChange={(v) => set("referredTo", v)} editable={editable} placeholder="Hospital / doctor" wide /></div>}
               </div>
-              <div className={tileCls}>
+              <div className={`${tileCls} flex flex-wrap items-baseline gap-x-3 gap-y-0.5`}>
                 <p className={tileLbl}>Date and time of discharge</p>
                 <p className="text-[13px] font-semibold text-[var(--color-ink-800)]">{stamp(s.dischargeDate)}</p>
               </div>
-              <div className={tileCls}>
+              <div className={`${tileCls} flex flex-wrap items-baseline gap-x-3 gap-y-0.5`}>
                 <p className={tileLbl}>Consultant</p>
                 <p className="text-[13px] font-semibold text-[var(--color-ink-800)]">{drName(s.consultant) || "-"}</p>
               </div>
             </Block>
     ),
     diagnosis: (
-<Block title="Complaints and diagnosis">
-              <Row plain={!editable} label="Presenting complaints">
-                <LineList value={s.complaints} onChange={(v) => set("complaints", v)} editable={false} placeholder="e.g. Blurred vision LE × 6 months" addLabel="Add complaint" />
-              </Row>
-              <Row plain={!editable} label="Diagnosis">
-                <LineList value={s.diagnosis} onChange={(v) => set("diagnosis", v)} editable={false} numbered placeholder="e.g. LE Senile immature cataract" addLabel="Add diagnosis" />
-              </Row>
-              <PickField label="Allergies" storeKey="dc_allergies" options={["No known drug allergies"]} value={s.allergies} onChange={(v) => set("allergies", v)} editable={false} placeholder="Drug / other allergies" />
-              <Area label="Past history" value={splitHistory(s.history).past} onChange={() => {}} editable={false} wide={false} />
-              <Area label="Family history" value={splitHistory(s.history).family} onChange={() => {}} editable={false} wide={false} />
+<Block title="Complaints and diagnosis" bare>
+              {/* Read from the file, in the same boxes as the date and the consultant; only what has a value */}
+              {(() => {
+                const { past, family } = splitHistory(s.history);
+                // Several entries are numbered, one below the other
+                const lines = (v: string) => {
+                  const items = v.split("\n").map((l) => l.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean);
+                  return items.length > 1 ? items.map((x, i) => `${i + 1}. ${x}`).join("\n") : items[0] ?? "";
+                };
+                const facts = [
+                  { label: "Presenting complaints", v: lines(s.complaints) },
+                  { label: "Diagnosis", v: lines(s.diagnosis) },
+                  { label: "Allergies", v: s.allergies.trim() },
+                  { label: "Past history", v: past.trim() },
+                  { label: "Family history", v: family.trim() },
+                ].filter((x) => x.v && x.v !== "-");
+                if (facts.length === 0) return <p className={`${span2} text-sm text-[var(--color-ink-400)]`}>No complaints or diagnosis recorded in the file.</p>;
+                return facts.map((x) => (
+                  <div key={x.label} className={`${tileCls} flex items-baseline gap-x-3`}>
+                    <p className={`${tileLbl} shrink-0`}>{x.label}</p>
+                    <p className="min-w-0 whitespace-pre-line text-[13px] font-semibold text-[var(--color-ink-800)]">{x.v}</p>
+                  </div>
+                ));
+              })()}
             </Block>
     ),
     exam: (
 <Block title="Examination on admission">
               <div className={span2}>
-                <EyeGrid editable={editable} cells={[
-                  { label: "Vision", re: s.findings.vaRe, le: s.findings.vaLe, onRe: (v) => setIn("findings", "vaRe", v), onLe: (v) => setIn("findings", "vaLe", v), ph: ["6/9", "6/12"] },
-                  { label: "IOP", re: s.findings.iopRe, le: s.findings.iopLe, onRe: (v) => setIn("findings", "iopRe", v), onLe: (v) => setIn("findings", "iopLe", v), ph: ["mmHg", "mmHg"], numeric: /^\d{0,2}(\.\d?)?$/ },
-                ]} />
+                {ctx.header.admissionOphthal ? <AdmissionOphthalView exam={ctx.header.admissionOphthal} /> : <p className="text-sm text-[var(--color-ink-400)]">No eye examination was recorded at the time of admission.</p>}
               </div>
-              <Area label="Anterior segment" value={s.findings.anterior} onChange={(v) => setIn("findings", "anterior", v)} editable={editable} placeholder={"RE: …\nLE: …"} opts={FO.dcAnterior} wide={false} />
-              <Area label="Posterior segment" value={s.findings.posterior} onChange={(v) => setIn("findings", "posterior", v)} editable={editable} placeholder={"RE: …\nLE: …"} opts={FO.dcPosterior} wide={false} />
             </Block>
     ),
     investigations: (
-<Block title="Investigations"
-              action={editable && ctx.orders.length > 0 && (
-                <button type="button" onClick={() => set("invList", invListFromOrders(ctx.orders))} className={linkBtn}><RefreshCw size={12} /> Refresh from orders</button>
-              )}>
+<Block title="Investigations">
+              {/* The patient file's own Investigation Reports, read only (the doctor's notes stay open) */}
               <div className={span2}>
-                {(s.invList ?? []).length === 0 ? (
-                  <p className="text-sm text-[var(--color-ink-400)]">No investigations listed.{editable && ctx.orders.length > 0 ? " Use Refresh from orders to list them." : ""}</p>
-                ) : (
-                  // Same layout as the patient file's Investigations: grouped by order date, eye first, ordered and uploaded times
-                  <div className="flex flex-col gap-4">
-                    {invGroups.map(([dateLabel, list]) => (
-                      <div key={dateLabel}>
-                        <div className="mb-2 flex items-center gap-3">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary-50)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary-700)] ring-1 ring-[var(--color-primary-100)]"><CalendarDays size={11} />{dateLabel}</span>
-                          <div className="h-px flex-1 bg-gradient-to-r from-[var(--color-primary-100)] to-transparent" />
-                        </div>
-                        <div className="flex flex-col gap-2">
-                          {list.map(({ r, o }) => {
-                            const inViewOf = o?.notes ? o.notes.replace(/^[•·]\s*/gm, "").split(/\r?\n/).filter(Boolean).join(", ") : "";
-                            const pr = o?.priority ?? "ROUTINE";
-                            return (
-                              <div key={r.id} className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 shadow-[0_1px_2px_rgba(20,36,43,0.04),0_4px_14px_rgba(20,36,43,0.04)]">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[var(--color-primary-300)] bg-[var(--color-primary-50)] text-xs font-bold text-[var(--color-primary-700)]">{r.eye || ""}</span>
-                                  <div className="min-w-[8rem] max-w-[16rem] flex-none">
-                                    <p className="text-sm font-semibold leading-snug text-[var(--color-ink-900)]">{r.test}</p>
-                                  </div>
-                                  {inViewOf && <p className="min-w-[8rem] flex-1 text-sm italic leading-snug text-[var(--color-ink-600)]"><span className="text-[var(--color-ink-400)]">In view of: </span>{inViewOf}</p>}
-                                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${INV_PRIORITY[pr] ?? INV_PRIORITY.ROUTINE}`}>{pr}</span>
-                                  <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--color-ink-500)]"><Clock size={10} />Ordered {o ? fmtDayTime(o.createdAt) : r.ordered ? fmtDay(r.ordered) : "-"}</span>
-                                    {r.received || o?.resultAt ? (
-                                      <span className="inline-flex items-center gap-2">
-                                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700"><Clock size={10} />Uploaded {o?.resultAt ? fmtDayTime(o.resultAt) : fmtDay(r.received)}</span>
-                                        {o?.resultRef && <a href={fileHref(o.resultRef)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary-700)] hover:underline"><FileText size={12} /> View</a>}
-                                      </span>
-                                    ) : (
-                                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Report pending</span>
-                                    )}
-                                    {editable && <button type="button" title="Leave out of the summary" onClick={() => set("invList", (s.invList ?? []).filter((x) => x.id !== r.id))} className="rounded-lg p-1 text-[var(--color-ink-300)] hover:bg-red-50 hover:text-red-600" aria-label="Remove"><X size={14} /></button>}
-                                  </div>
-                                </div>
-                                {o?.doctorNotes && <p className="mt-2 rounded-xl bg-[var(--color-surface-sunken)]/70 px-2.5 py-1.5 text-sm text-[var(--color-ink-700)]"><span className="text-[var(--color-ink-400)]">Doctor&apos;s notes: </span>{o.doctorNotes}</p>}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <InvestigationsForm f={ctx.file} ordering={false} readOnly canReport={false} canNote={ctx.canNote} preview />
               </div>
-              <Area label="Key findings" value={s.investigations} onChange={(v) => set("investigations", v)} editable={editable} min={1} placeholder="e.g. FFA: no leakage. OCT macula: normal foveal contour." opts={FO.dcFindings} />
+              {/* Only in summaries that already have it: the findings are now the doctor's notes on each report */}
+              {s.investigations.trim() && <Area label="Key findings" value={s.investigations} onChange={(v) => set("investigations", v)} editable={editable} min={1} />}
             </Block>
     ),
     procedure: (
 <Block title="Procedure">
                 {/* One line: eye, surgery (+ implant), anaesthesia, surgeon, date */}
-                <div className={`${span2} rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 px-4 py-3`}>
+                <div className={`${span2}`}>
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-[var(--color-ink-800)]">
                     <SurgeryChip eye={s.procedure.eye} surgery={s.procedure.name} implant={s.procedure.implant} anaesthesia={s.procedure.anaesthesia} />
                     {s.procedure.surgeon && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{drName(s.procedure.surgeon)}</span></>}
                     {s.procedure.date && <><span aria-hidden className="text-[var(--color-ink-300)]">·</span><span className="font-semibold">{fmtDay(`${s.procedure.date}T00:00:00+05:30`)}</span></>}
                   </p>
-                  {s.procedure.events && <p className="mt-1.5 text-xs font-semibold text-[var(--color-ink-500)]">Events <b className="text-[var(--color-ink-800)]">{s.procedure.events}</b></p>}
+                  {s.procedure.events.trim() && <OperationEvents text={s.procedure.events} />}
                 </div>
               </Block>
     ),
@@ -546,44 +432,24 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
               )}>
               <div className={span2}>
                 <CourseTimeline value={s.course} onChange={(v) => set("course", v)} editable={editable} admittedOn={ctx.admittedOn}
-                  chips={<ChipRow storeKey={FO.dcCourse.storeKey} builtIns={FO.dcCourse.builtIns} prefix="+ " isOn={(x) => s.course.split("\n").some((l) => l.trim() === x)} onPick={(x) => set("course", addLine(s.course, x))} onRemove={(x) => set("course", removeLine(s.course, x))} limit={6} />} />
+                  chips={!s.course.trim() && <ChipRow storeKey={FO.dcCourse.storeKey} builtIns={FO.dcCourse.builtIns} prefix="+ " isOn={(x) => s.course.split("\n").some((l) => l.trim() === x)} onPick={(x) => set("course", addLine(s.course, x))} onRemove={(x) => set("course", removeLine(s.course, x))} limit={6} />} />
               </div>
             </Block>
     ),
     condition: (
 <Block title="Condition at discharge">
-              <PickField label="General condition" storeKey="dc_condition" options={CONDITION_PICKS} value={s.condition.general} onChange={(v) => setIn("condition", "general", v)} editable={editable} />
-              <div className={`${span2} rounded-xl border border-[var(--color-border)] bg-white`}>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/50 px-3 py-2">
-                  <p className="text-[11.5px] font-semibold text-[var(--color-ink-600)]">
-                    {ctx.lastNote ? <>Last doctor&apos;s note · {fmtDayTime(ctx.lastNote.at)}{ctx.lastNote.by ? ` · ${ctx.lastNote.by}` : ""}</> : "Last doctor's note"}
-                  </p>
-                  {ctx.lastNote && (
-                    <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--color-border)] bg-white p-0.5">
-                      {(["short", "long", "summary"] as const).map((m) => (
-                        <button key={m} type="button" disabled={!editable} onClick={() => set("conditionSummary", m)}
-                          className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-default ${noteMode === m ? "bg-[var(--color-primary-600)] text-white" : "text-[var(--color-ink-600)] enabled:hover:bg-[var(--color-surface-sunken)]"}`}>
-                          {m === "short" ? "Short" : m === "long" ? "Long" : "Summary"}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="px-3 py-3">
-                  {ctx.lastNote ? <NoteSummaryFixed copy={ctx.lastNote.copy} mode={noteMode} /> : <p className="text-sm text-[var(--color-ink-400)]">No signed doctor&apos;s note yet.</p>}
-                </div>
+              <div className={span2}>
+                {atDischarge ? <DischargeOphthalView exam={atDischarge} /> : <p className="text-sm text-[var(--color-ink-400)]">No signed doctor&apos;s note yet.</p>}
               </div>
             </Block>
     ),
     meds: (
 <Block title="Medicines on discharge"
-              action={editable && (
-                <span className="flex flex-wrap items-center gap-3">
-                  {lastFill?.meds && <button type="button" onClick={() => set("meds", lastFill.meds!)} className={linkBtn}><RefreshCw size={12} /> Fill from last doctor&apos;s note</button>}
-                  {ctx.drugs.some((d) => d.name?.trim()) && <button type="button" onClick={() => set("meds", medsFromDrugs(ctx.drugs))} className={linkBtn}><RefreshCw size={12} /> Import from treatment chart</button>}
-                </span>
+              action={ownPlan && ctx.drugs.some((d) => d.name?.trim()) && (
+                <button type="button" onClick={() => set("meds", medsFromDrugs(ctx.drugs))} className={linkBtn}><RefreshCw size={12} /> Import from treatment chart</button>
               )}>
-              <div className={`${span2} overflow-x-auto rounded-lg border border-[var(--color-border)]`}>
+              {!ownPlan ? <div className={span2}><PlanMeds meds={plan.meds} fromNote={!!ctx.lastNote} dischargeDate={plan.dischargeDate} /></div> : (
+              <div className={`${span2} overflow-x-auto`}>
                 <table className="w-full min-w-[600px] text-sm">
                   {s.meds.length > 0 && <thead>
                     <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60">
@@ -636,22 +502,21 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
                   </tbody>
                 </table>
                 {editable && (
-                  <div className="border-t border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 p-3">
+                  <div className="pt-3">
                     {/* The same "Add medication" row as the EMR plan, with the tapering dose levels */}
                     <MedicationEntry addLabel="Add medicine" defaultEye={["RE", "LE", "OU"].includes(s.procedure.eye) ? s.procedure.eye : "OU"}
                       onAdd={(m) => set("meds", [...s.meds, { name: m.name, dose: m.dose, eye: m.eye, frequency: m.frequency, duration: m.duration, route: m.route, instructions: m.instructions }])} />
                   </div>
                 )}
               </div>
+              )}
             </Block>
     ),
     advice: (
-<Block title="Advice"
-              action={editable && lastFill?.advice && (
-                <button type="button" onClick={() => set("advice", lastFill.advice!)} className={linkBtn}><RefreshCw size={12} /> Fill from last doctor&apos;s note</button>
-              )}>
+<Block title="Advice">
               <Row label="Care, activity & diet">
-                <LineList value={s.advice} onChange={(v) => set("advice", v)} editable={editable} placeholder="Advice point" addLabel="Add advice" />
+                {ownPlan ? <LineList value={s.advice} onChange={(v) => set("advice", v)} editable placeholder="Advice point" addLabel="Add advice" />
+                  : <PlanLines value={plan.advice} empty={ctx.lastNote ? "No advice in the latest doctor's note." : "-"} />}
               </Row>
               <Row label="Come back immediately if">
                 <LineList value={s.warning.split("\n").filter((l) => !/^return to the hospital/i.test(l.trim())).join("\n")} onChange={(v) => set("warning", v)} editable={editable} placeholder="Warning sign" addLabel="Add warning sign" />
@@ -659,10 +524,14 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
             </Block>
     ),
     followup: (
-<Block title="Follow-up"
-              action={editable && (lastFill?.followUpDate || lastFill?.followUpNote) && (
-                <button type="button" onClick={() => onChange({ ...s, ...(lastFill.followUpDate ? { followUpDate: lastFill.followUpDate } : {}), ...(lastFill.followUpNote ? { followUpNote: lastFill.followUpNote } : {}) })} className={linkBtn}><RefreshCw size={12} /> Fill from last doctor&apos;s note</button>
-              )}>
+<Block title="Follow-up">
+              {!ownPlan ? (
+                <div className={`${span2} flex flex-wrap items-baseline gap-x-8 gap-y-1.5 text-[13px]`}>
+                  {!plan.followUpDate && !plan.followUpNote && <p className="text-sm text-[var(--color-ink-400)]">{ctx.lastNote ? "No follow-up in the latest doctor's note." : "-"}</p>}
+                  {plan.followUpDate && <p><span className="text-[var(--color-ink-500)]">Review on</span> <b className="ml-1 font-semibold text-[var(--color-ink-900)]">{fmtDay(plan.followUpDate)}</b></p>}
+                  {plan.followUpNote && <p><span className="text-[var(--color-ink-500)]">In view of</span> <b className="ml-1 font-semibold text-[var(--color-ink-900)]">{plan.followUpNote}</b></p>}
+                </div>
+              ) : (<>
               <Row label="Review on">
                 <div className="flex flex-wrap items-center gap-2">
                   <input type="date" value={s.followUpDate} disabled={!editable} onChange={(e) => set("followUpDate", e.target.value)} className={`${inputCls} !w-36 flex-none`} />
@@ -677,81 +546,50 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
                 )}
               </Row>
               <PickField label="In view of" storeKey="dc_follow" options={FOLLOW_PICKS} value={s.followUpNote} onChange={(v) => set("followUpNote", v)} editable={editable} placeholder="Reason for review" />
+              </>)}
             </Block>
     ),
-    signoff: (
-<Block title="Sign-off">
-              <div className={span2}>
-                {ctx.signed ? (
-                  <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-                    <ShieldCheck size={16} /> Signed electronically by {drName(ctx.signed.by)} · {new Date(ctx.signed.at).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} · verified by OTP
-                  </div>
-                ) : (
-                  <p className="text-sm text-[var(--color-ink-500)]">The consultant signs with an OTP at discharge. The printed copy has a line for the patient or attendant to acknowledge the advice.</p>
-                )}
-              </div>
-            </Block>
-    ),
+    // The OTP step below the summary signs it; this line shows once it is signed
+    signoff: ctx.signed ? (
+      <p className="flex items-center gap-2 px-3 text-sm text-emerald-800">
+        <ShieldCheck size={16} /> Signed electronically by {drName(ctx.signed.by)} · {new Date(ctx.signed.at).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} · verified by OTP
+      </p>
+    ) : null,
   };
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
-      {/* Tabs: one short page at a time. Tabs can be removed and added back. */}
-      <div className="flex items-end gap-1 overflow-x-auto border-b border-[var(--color-border)] px-3 pt-2">
+    <div className="ot-flat" style={{ boxShadow: "none" }}>
+      {/* Tabs: one short page at a time */}
+      <div className="flex items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-[var(--color-border)] px-3 pt-2">
         {layout.tabs.map((t, i) => (
-          <div key={t.id} className={`group/tab -mb-px flex shrink-0 items-center border-b-2 transition-colors ${step === i ? "border-[var(--color-ink-900)]" : "border-transparent"}`}>
+          <div key={t.id} className={`flex shrink-0 items-center border-b-2 transition-colors ${step === i ? "!border-[var(--color-primary-600)]" : "!border-transparent"}`}>
             <button type="button" onClick={() => setStep(i)}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${step === i ? "text-[var(--color-ink-900)]" : "text-[var(--color-ink-400)] hover:text-[var(--color-ink-700)]"}`}>
-              <span className={`grid h-4 w-4 place-items-center rounded-full text-[9px] font-bold ${step === i ? "bg-[var(--color-ink-900)] text-white" : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]"}`}>{i + 1}</span>
+              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${step === i ? "text-[var(--color-primary-700)]" : "text-[var(--color-ink-400)] hover:text-[var(--color-ink-700)]"}`}>
+              <span className={`grid h-4 w-4 place-items-center rounded-full text-[9px] font-bold ${step === i ? "bg-[var(--color-primary-600)] text-white" : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-500)]"}`}>{i + 1}</span>
               {t.name}
             </button>
-            {editable && layout.tabs.length > 1 && (
-              <button type="button" aria-label={`Remove the ${t.name} tab`} title="Remove this tab" onClick={() => setAsk({ kind: "tab", id: t.id })}
-                className="mr-1 rounded p-0.5 text-[var(--color-ink-300)] opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover/tab:opacity-100"><X size={12} /></button>
-            )}
           </div>
         ))}
-        {editable && (
-          <button type="button" onClick={() => setAddTab((v) => !v)} aria-label="Add a tab" title="Add a tab"
-            className={`mb-1 ml-1 grid size-6 shrink-0 place-items-center rounded-full border border-dashed transition ${addTab ? "border-[var(--color-primary-500)] bg-[var(--color-primary-50)] text-[var(--color-primary-700)]" : "border-[var(--color-border)] text-[var(--color-ink-400)] hover:border-[var(--color-primary-400)] hover:text-[var(--color-primary-700)]"}`}>
-            <Plus size={13} />
-          </button>
-        )}
         {/* Print: a preview of the A4 summary as it stands now, with the option to print it */}
-        <div className="mb-1 ml-auto shrink-0 pl-2">
-          {ctx.canPrint && <DischargePrintButton s={s} h={ctx.header}
+        <div className="mb-1 ml-auto flex shrink-0 items-center gap-3 pl-2">
+          {clearError && <span className="text-xs text-red-600">{clearError}</span>}
+          {onClear && <button type="button" disabled={clearing} onClick={() => setAskClear(true)} className="text-xs font-semibold text-[var(--color-ink-500)] hover:text-red-600 disabled:opacity-60">{clearing ? "Clearing..." : "Clear"}</button>}
+          {ctx.canPrint && <DischargePrintButton s={ctx.signed ? s : { ...s, invList: invListFromOrders(ctx.orders) }} h={ctx.header}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1 text-xs font-semibold text-[var(--color-ink-700)] hover:bg-[var(--color-surface-sunken)]" />}
         </div>
       </div>
 
-      {editable && addTab && (
-        <div className="m-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 p-3">
-          <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Add a tab</p>
-          {missingTabs.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {missingTabs.map((t) => (
-                <button key={t.id} type="button" onClick={() => addPresetTab(t)} className="rounded-full border border-[var(--color-border)] bg-white px-3 py-1 text-xs font-semibold text-[var(--color-ink-700)] hover:border-[var(--color-primary-400)] hover:bg-[var(--color-primary-50)]">
-                  + {t.name} <span className="font-normal text-[var(--color-ink-400)]">({t.sections.map((x) => DISCHARGE_SECTIONS[x].title).join(", ")})</span>
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <input value={newTabName} onChange={(e) => setNewTabName(e.target.value)} placeholder="Or name a new tab" onKeyDown={(e) => { if (e.key === "Enter") addBlankTab(); }} className={`${inputCls} max-w-[220px]`} />
-            <button type="button" disabled={!newTabName.trim()} onClick={addBlankTab} className="rounded-lg bg-[var(--color-primary-600)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-40">Add tab</button>
-          </div>
-        </div>
+      {askClear && (
+        <ConfirmDialog
+          title="Do you want to start fresh?"
+          message="Everything you typed in this discharge summary, with the additional notes, is removed, and it is filled again from the patient file. This can't be undone."
+          confirmLabel="Start fresh"
+          onConfirm={() => void clear()}
+          onCancel={() => setAskClear(false)}
+        />
       )}
 
-      {ask?.kind === "tab" && (
-        <div className="m-3 flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-          <span>Remove the <b>{layout.tabs.find((t) => t.id === ask.id)?.name}</b> tab and all of its sections from this summary? You can add them back later.</span>
-          <button type="button" onClick={() => removeTab(ask.id)} className="rounded-lg bg-red-600 px-3 py-1 font-semibold text-white">Remove tab</button>
-          <button type="button" onClick={() => setAsk(null)} className="rounded-lg px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100">Keep</button>
-        </div>
-      )}
-
-      <div className="space-y-4 p-4 sm:p-5">
+      <div className="space-y-4 py-4">
         {(curTab?.sections ?? []).map((id) => {
           const custom = layout.custom.find((c) => "c:" + c.id === id);
           if (id === "procedure" && !showProcedure) return null;
@@ -765,60 +603,10 @@ export function DischargeEditor({ value: s, onChange, editable, ctx }: {
             )
             : sections[id];
           if (!node) return null;
-          const title = custom ? custom.title : DISCHARGE_SECTIONS[id]?.title;
-          return (
-            <div key={id} className="group/sec relative">
-              {editable && (
-                <button type="button" onClick={() => setAsk({ kind: "section", id })} aria-label={`Remove ${title}`} title="Remove this section"
-                  className="absolute -right-2 -top-2 z-10 rounded-lg bg-white p-1 text-[var(--color-ink-300)] opacity-0 shadow-sm ring-1 ring-[var(--color-border)] transition hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover/sec:opacity-100"><Trash2 size={14} /></button>
-              )}
-              {ask?.kind === "section" && ask.id === id && (
-                <div className="mb-2 flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                  <span>Remove <b>{title}</b> from this summary?</span>
-                  <button type="button" onClick={() => removeSection(id)} className="rounded-lg bg-red-600 px-3 py-1 font-semibold text-white">Remove</button>
-                  <button type="button" onClick={() => setAsk(null)} className="rounded-lg px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100">Keep</button>
-                </div>
-              )}
-              {node}
-            </div>
-          );
+          return <Fragment key={id}>{node}</Fragment>;
         })}
 
-        {(curTab?.sections.length ?? 0) === 0 && <p className="rounded-xl border border-dashed border-[var(--color-border)] px-4 py-6 text-center text-sm text-[var(--color-ink-400)]">This tab is empty{editable ? ". Add a section below." : "."}</p>}
-
-        {editable && (
-          <div>
-            <button type="button" onClick={() => setAddSec((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--color-primary-300)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary-700)] transition hover:bg-[var(--color-primary-50)]">
-              <Plus size={12} /> Add a section
-            </button>
-            {addSec && (
-              <div className="mt-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40 p-3">
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-500)]">Add a section (filled from the file)</p>
-                {available.length === 0 ? <p className="mb-2 text-xs text-[var(--color-ink-400)]">Every section is already in the summary.</p> : (
-                  <div className="mb-3 grid gap-1.5 sm:grid-cols-2">
-                    {available.map((id) => (
-                      <button key={id} type="button" onClick={() => addSection(id)} className="rounded-lg border border-[var(--color-border)] bg-white px-3 py-2 text-left transition hover:border-[var(--color-primary-400)] hover:bg-[var(--color-primary-50)]">
-                        <span className="block text-xs font-semibold text-[var(--color-ink-800)]">{DISCHARGE_SECTIONS[id].title}</span>
-                        <span className="block text-[11px] text-[var(--color-ink-400)]">{DISCHARGE_SECTIONS[id].about}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input value={newSecName} onChange={(e) => setNewSecName(e.target.value)} placeholder="Or write your own, give it a title" onKeyDown={(e) => { if (e.key === "Enter") addCustomSection(); }} className={`${inputCls} max-w-[260px]`} />
-                  <button type="button" disabled={!newSecName.trim()} onClick={addCustomSection} className="rounded-lg bg-[var(--color-primary-600)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-40">Add</button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between border-t border-[var(--color-border)] px-4 py-2.5">
-        <button type="button" disabled={step === 0} onClick={() => setStep(step - 1)} className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-ink-500)] hover:bg-[var(--color-surface-sunken)] disabled:opacity-40"><ChevronLeft size={13} /> Back</button>
-        <span className="text-[11px] text-[var(--color-ink-400)]">Tab {step + 1} of {layout.tabs.length}</span>
-        <button type="button" disabled={step === last} onClick={() => setStep(step + 1)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-ink-900)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-30">Next <ChevronRight size={13} /></button>
+        {(curTab?.sections.length ?? 0) === 0 && <p className="px-4 py-6 text-center text-sm text-[var(--color-ink-400)]">This tab is empty.</p>}
       </div>
     </div>
   );

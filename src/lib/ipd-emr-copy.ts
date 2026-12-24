@@ -5,6 +5,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { istTodayStr } from "@/lib/ist";
+
 export interface IpdValues { postOpMeds: string; surgeryName: string; surgeryDate: string; surgeon?: string; dischargeNote: string; /** Plan re-operation: in view of */ reOperation?: string }
 
 export interface EmrCopy {
@@ -72,6 +74,20 @@ export function buildEmrCopy(visit: any, extra: { postOpMeds: string[]; surgeryN
 
 export const isEmrCopy = (x: unknown): x is EmrCopy =>
   !!x && typeof x === "object" && (x as { v?: number }).v === 2 && typeof (x as EmrCopy).visit === "object" && !!(x as EmrCopy).ipd;
+
+/**
+ * The follow up review day (IST, YYYY-MM-DD) that stands for an admission: the one in the latest doctor's note
+ * that gives a date. A later note without a date leaves the earlier one standing. Notes come newest first.
+ */
+export function reviewDayOf(notes: { data: string | null }[]): string | null {
+  for (const n of notes) {
+    let copy: unknown = null;
+    try { copy = n.data ? JSON.parse(n.data) : null; } catch { /* not a copy of the EMR */ }
+    const at = isEmrCopy(copy) && copy.visit?.followUpDate ? new Date(copy.visit.followUpDate) : null;
+    if (at && !Number.isNaN(at.getTime())) return istTodayStr(at);
+  }
+  return null;
+}
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 /** Turn ISO date strings back into Dates (the tabs expect the visit as the EMR page gives it). */

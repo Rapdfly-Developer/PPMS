@@ -3,7 +3,7 @@ import { Building2 } from "lucide-react";
 import { requirePermission, scopeDoctorId, userCan } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { closeEndedSessions } from "@/lib/sessionClose";
-import { loadIpdRows, loadOtRows } from "@/lib/inpatient-lists";
+import { loadIpdReviewRows, loadOtRows } from "@/lib/inpatient-lists";
 import { DoctorDashboard } from "@/app/(app)/dashboard/DoctorDashboard";
 import { HospitalDashboard } from "@/app/(app)/dashboard/HospitalDashboard";
 
@@ -27,8 +27,8 @@ export default async function OpdPage({
 
   if (user.role !== "DOCTOR" && !user.hospitalId) return <NoHospitalAssigned />;
 
-  // Today's IPD and OT lists for their tabs, only for those who can open the modules
-  const ipdRows = userCan(user, "ipd.view") ? await loadIpdRows(user, true) : undefined;
+  // IPD patients due for review today and today's OT list for their tabs, only for those who can open the modules
+  const ipdRows = userCan(user, "ipd.view") ? await loadIpdReviewRows(user) : undefined;
   const otRows = userCan(user, "ot.view") ? await loadOtRows(user, true) : undefined;
 
   if (user.role !== "DOCTOR" && user.hospitalId) {

@@ -1,14 +1,15 @@
 "use client";
 
+import { isEmrCopy } from "@/lib/ipd-emr-copy";
 import { useEffect, useMemo, useRef, useState, useTransition, type RefObject } from "react";
 import Link from "next/link";
+import { LinkPatientButton } from "@/components/ui/LinkPatientButton";
 import { RelatedPatients } from "@/components/ui/RelatedPatients";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import {
   User, FolderOpen, CheckCircle2, Circle, ShieldCheck, Play, Syringe, Square, BedDouble, OctagonX, Lock,
-  ChevronDown, ChevronUp, AlertTriangle, Loader2, Save, LogOut, Phone, Printer, Hash, FileText, Unlock, Check, X, RotateCcw,
-} from "lucide-react";
+  ChevronDown, ChevronUp, AlertTriangle, Loader2, Save, LogOut, Phone, Printer, Hash, FileText, Unlock, Check, X, RotateCcw } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SurgeryChip } from "@/components/ui/SurgeryChip";
 import { ComplaintChips } from "@/components/ui/ComplaintChips";
@@ -16,22 +17,23 @@ import { EyePrompt } from "@/components/ui/EyePrompt";
 import { setAdmissionEye } from "../../surgery-eye-actions";
 import { fileHref } from "@/lib/file-href";
 import { printInPlace } from "@/lib/print-in-place";
-import { admissionTypeText, normalizeDischarge, isDischargeData, tabColour, wardTypeText, OT_VIEW_ONLY_TABS, type DischargeData } from "@/lib/ipd";
-import { defaultPostOp, isV2, type OtNotesData, type PostOpData } from "@/lib/ipd-forms";
+import { reopenDischarge, isDischargeData, tabColour, wardTypeText, OT_DRAFT_TABS, OT_VIEW_ONLY_TABS, type DischargeData } from "@/lib/ipd";
+import { type OtNotesData } from "@/lib/ipd-forms";
 import {
   ABORT_REASON_KEYWORDS, ANAESTHESIA_DELAY_KEYWORDS, ANAESTHESIA_DELAY_MIN, EVENT_REASON_KEYWORDS, INTRAOP_KEYWORDS,
   OT_STAGE_LABEL, POSTOP_KEYWORDS, SHIFT_DELAY_KEYWORDS, SHIFT_DELAY_MIN, STEP_KEYWORDS_FALLBACK, abortStepText, abortedStep, buildOtNotesCopy, eventText,
-  isAbortedNotesKey, minutesBetween, otNotesLockAt, otNotesOpen, otStage, stepKeywords, type OtNotesCopy, type OtOutcome, type OtStop, type VerifyMap,
-} from "@/lib/ot";
+  isAbortedNotesKey, minutesBetween, otNotesLockAt, otNotesOpen, otStage, stepKeywords, withOutcome, type OtNotesCopy, type OtOutcome, type OtStop, type VerifyMap } from "@/lib/ot";
+import { SaveIndicator } from "@/lib/useAutoSave";
+import { useDischargeDraft } from "../../ipd/[admissionId]/useDischargeDraft";
 import { LeaveGuard, useSaveEdits, useUnsaved } from "../../ipd/[admissionId]/LeaveGuard";
 import { unsignedConsents, unsignedText } from "@/lib/consent-lock-state";
 import { LibraryPrompt } from "../../ipd/[admissionId]/LibraryPrompt";
-import { ErrorLine, FormPanel, LongSummary, Modal, dischargeCtx, summaryTitle, type Can, type FileData } from "../../ipd/[admissionId]/PatientFile";
+import { DoctorNotes, ErrorLine, FormPanel, LongSummary, Modal, dischargeCtx, summaryTitle, type Can, type FileData } from "../../ipd/[admissionId]/PatientFile";
 import { CompletedRecord, type RecordTab } from "./CompletedRecord";
 import type { CounsellingDetailData } from "../../counselling/[visitId]/CounsellingDetail";
 import { OtNotesView } from "../../ipd/[admissionId]/OtNotesView";
 import { PatientPhoto } from "../../emr/[udid]/PatientPhoto";
-import { AbortedSteps, PostOpForm, Seg, type EducationPart } from "../../ipd/[admissionId]/IpdForms";
+import { AbortedSteps, Seg, type EducationPart } from "../../ipd/[admissionId]/IpdForms";
 import { ChromeTabBar, type ChromeTab } from "@/components/ui/ChromeTabBar";
 import { DischargeEditor } from "../../ipd/[admissionId]/DischargeEditor";
 import { ChipRow, SuggestField, removeCsv, replaceTail, useCustomOptions } from "../../ipd/[admissionId]/customOptions";
@@ -39,9 +41,7 @@ import { FIELD_OPTIONS } from "@/lib/ipd-field-options";
 import { useSuggest } from "@/components/ui/Suggest";
 import {
   abortOperation, anaesthesiaAdministered, beginOperation, confirmOtVerified, correctOtTime, dischargeFromOt, endOperation,
-  freezeOtNotes, requestOtDischargeOtp, saveOtNotes, saveOtOutcome, saveOtWardForm, sendToOtAgain, shiftToWard, uncheckOtStop, unfreezeOtNotes,
-} from "../actions";
-import { drName } from "@/lib/doctor-name";
+  freezeFormsOnOpen, freezeOtNotes, requestOtDischargeOtp, saveOtNotes, saveOtOutcome, saveOtWardForm, sendToOtAgain, shiftToWard, uncheckOtStop, unfreezeOtNotes } from "../actions";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
@@ -80,7 +80,6 @@ const fmtTime = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") :
 const fmtFull = (iso: string | null) => (iso ? format(new Date(iso), "d MMM yyyy, EEE, h:mm a") : "-");
 const fmtDay = (iso: string | null) => (iso ? format(new Date(iso), "d MMM yyyy, EEE") : "-");
 const istDay = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-const uid = () => Math.random().toString(36).slice(2, 10);
 
 const inputCls = "w-full rounded-lg border border-[var(--color-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--color-ink-800)] placeholder:text-[var(--color-ink-300)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-400)] focus:border-transparent";
 const labelCls = "text-[10.5px] font-bold tracking-wider text-[var(--color-ink-500)] uppercase block mb-1";
@@ -272,15 +271,18 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
   const items = given.map((i) => (i.key === "summary" ? { ...i, title: summaryTitle(d.visitDate) } : i));
   const router = useRouter();
   const refresh = () => router.refresh();
-  // As otRequiredKeys: the view-only tabs are not counted; Patient Education and the Diet Chart are frozen apart
-  const required = items.flatMap((i) => (i.key === "education" ? ["education", "diet"] : [i.key])).filter((k) => !OT_VIEW_ONLY_TABS.includes(k));
+  // As otRequiredKeys: the view-only tabs and the Draft OT Notes are not counted; Patient Education and the Diet Chart are frozen apart
+  const required = items.flatMap((i) => (i.key === "education" ? ["education", "diet"] : [i.key])).filter((k) => !OT_VIEW_ONLY_TABS.includes(k) && !OT_DRAFT_TABS.includes(k));
   const stage = otStage(oc, required);
   const operating = stage === "OPERATING" || stage === "ANAESTHESIA";
   // Ticks while the patient is in OT (the In OT and Surgery times count live)
   const now = useNow(stage !== "DONE" && !(stage === "ABORTED" && oc.shiftedToWardAt));
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
-  const [dialog, setDialog] = useState<null | "confirm" | "begin" | "anaesthesia" | "anaesthesiaReason" | "end" | "abort" | "abortWard" | "shift" | "shiftReason" | "dischargeAsk" | "discharge">(null);
+  const [dialog, setDialog] = useState<null | "confirm" | "begin" | "anaesthesia" | "anaesthesiaReason" | "end" | "abort" | "abortWard" | "shift" | "shiftReason" | "dischargeAsk">(null);
+  const [keptSummary, setKeptSummary] = useState<DischargeData | null>(null);
+  // The discharge summary opens as a tab beside the steps after the operation
+  const [summaryTab, setSummaryTab] = useState<null | "shown" | "behind">(null);
   // A surgery without its eye asks for it before it is confirmed or begun
   const [eyeFor, setEyeFor] = useState<null | "confirm" | "begin" | "again">(null);
   const askStep = (x: "confirm" | "begin") => (d.laterality ? setDialog(x) : setEyeFor(x));
@@ -297,10 +299,21 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
   // The patient just discharged from here, while the Patient Library prompt is open
   const [libraryFor, setLibraryFor] = useState<string | null>(null);
   const libraryPrompt = libraryFor && <LibraryPrompt admissionId={d.id} name={d.patient.name} onDone={() => router.push(`/patients/${libraryFor}`)} />;
+  // Just shifted to the ward: says where the file is now
+  const [moved, setMoved] = useState(false);
+  const movedPrompt = moved && (
+    <ConfirmDialog title="Shifted to ward"
+      message={`${d.patient.name}'s file is now in IPD, under ${oc.abortedAt ? "Pre-op, marked Aborted. Send it to OT again from the patient file." : "Post-op. The operation stays in OT under Completed."}`}
+      confirmLabel={can.ipd ? "Open file in IPD" : "OK"} cancelLabel="Close"
+      onConfirm={() => { setMoved(false); if (can.ipd) router.push(`/ipd/${d.id}?returnTo=${encodeURIComponent("/ot")}`); }}
+      onCancel={() => setMoved(false)} />
+  );
   const [showSummary, setShowSummary] = useState(true);
   const [picked, setPicked] = useState(items[0]?.key ?? "summary");
   // Forms changed since they were unfrozen: their button reads Verify & freeze
   const [edited, setEdited] = useState<Set<string>>(() => new Set());
+  // Forms opened for editing since the file was opened: every other form shows as its preview
+  const [editing, setEditing] = useState<Set<string>>(() => new Set());
   const pinRef = useRef<HTMLDivElement>(null);
   const [pinH, setPinH] = useState(0);
   useEffect(() => {
@@ -324,6 +337,31 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
   const abortedInOt = stage === "ABORTED" && !oc.shiftedToWardAt;
   const leftOt = stage === "DONE" || (stage === "ABORTED" && !abortedInOt);
   const verifying = stage === "VERIFY" || stage === "CONFIRM";
+
+  // After the operation: Shift to ward goes through the post-op notes (now or later) before the patient moves
+  const [toWard, setToWard] = useState(!!oc.wardNotesChoice);
+  const [pickedStep, setPickedStep] = useState<number | null>(null);
+  const goWard = () => {
+    if (oc.outcomeSavedAt && !oc.wardNotesChoice && can.notes) { setToWard(true); setPickedStep(4); return; }
+    setError("");
+    setDialog("shift");
+  };
+
+  // The file opens with every form frozen: the ones left open earlier are frozen again, once, as it opens
+  const leftOpen = verifying && can.verify ? required.filter((k) => !oc.verified[k]) : [];
+  const opened = useRef(false);
+  const [settling, setSettling] = useState(leftOpen.length > 0);
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    if (!leftOpen.length) return;
+    start(async () => {
+      const r = await freezeFormsOnOpen(d.id, leftOpen).catch(() => ({ frozen: false }));
+      if (r.frozen) refresh();
+      setSettling(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only as the file opens
+  }, []);
 
   const run = (fn: () => Promise<{ error?: string; needReason?: boolean }>, onNeedReason?: () => void, after?: () => void) => start(async () => {
     setError("");
@@ -383,7 +421,7 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
     else if (s.key === "draped") askStep("begin");
     else if (s.key === "anaesthesia") setDialog(anaesthesiaLate ? "anaesthesiaReason" : "anaesthesia");
     else if (s.key === "ended") setDialog("end");
-    else if (s.key === "ward") setDialog(oc.abortedAt ? "abortWard" : "shift");
+    else if (s.key === "ward") { if (oc.abortedAt) setDialog("abortWard"); else goWard(); }
   };
   const timeline = (
     <div className="mt-2 px-1">
@@ -421,7 +459,7 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
         <ErrorLine text={error} />
         <div className="flex justify-end gap-2">
           <button type="button" onClick={() => setDialog(null)} className={btnGhost}>No, remain in OT</button>
-          <button type="button" disabled={pending} onClick={() => run(() => saved(() => shiftToWard(d.id)))} className={btnPrimary}><BedDouble size={14} /> Yes, shift to ward</button>
+          <button type="button" disabled={pending} onClick={() => run(() => saved(() => shiftToWard(d.id)), undefined, () => setMoved(true))} className={btnPrimary}><BedDouble size={14} /> Yes, shift to ward</button>
         </div>
       </div>
     </Modal>
@@ -514,10 +552,6 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
               <p className="mt-1 text-base sm:text-lg font-bold text-white leading-snug">
                 {d.surgery ? <SurgeryChip tone="dark" size="lg" eye={d.laterality} surgery={d.surgery} implant={hasImplant ? d.implant : null} anaesthesia={d.anaesthesia} /> : "Surgery not recorded"}
               </p>
-              <p className="mt-1 text-caption text-white/70">
-                {[admissionTypeText(d.type, d.typeOther), !d.surgery && hasImplant && d.implant, !d.surgery && d.anaesthesia, drName(d.doctor)].filter(Boolean).join(" · ")}
-                {d.reason && <span className="text-white/60"> · {d.reason}</span>}
-              </p>
             </div>
             {/* Soft separator: a line that fades out at both ends */}
             <div className="relative px-4 py-3 flex flex-col justify-center gap-0.5 sm:min-w-[11rem] text-caption text-white/60 before:absolute before:pointer-events-none before:top-0 before:left-4 before:right-4 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/40 before:to-transparent sm:before:left-0 sm:before:right-auto sm:before:top-3 sm:before:bottom-3 sm:before:h-auto sm:before:w-px sm:before:bg-gradient-to-b">
@@ -539,8 +573,9 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
           {d.shiftedToOtAt && <span className="whitespace-nowrap tabular-nums">Time in OT <b className={leftOt ? "text-white" : "text-emerald-300"} suppressHydrationWarning>{span(d.shiftedToOtAt, oc.shiftedToWardAt, now)}</b></span>}
           {oc.anaesthesiaDelayReason && <span className="text-amber-200"><AlertTriangle size={11} className="inline -mt-0.5 mr-1" />Anaesthesia delay: {oc.anaesthesiaDelayReason}</span>}
           {oc.shiftDelayReason && <span className="text-amber-200"><AlertTriangle size={11} className="inline -mt-0.5 mr-1" />Shift delay: {oc.shiftDelayReason}</span>}
-          {(can.ipd || can.profile) && (
-            <div className="ml-auto flex flex-wrap justify-end gap-1.5">
+          {(can.ipd || can.profile || d.patient.linkId) && (
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+              {d.patient.linkId && <LinkPatientButton patientId={d.patient.linkId} name={d.patient.name} people={d.patient.related} />}
               {can.ipd && <Link href={`/ipd/${d.id}?returnTo=${encodeURIComponent(`/ot/${d.id}`)}`} className={btnBanner}><FolderOpen size={12} /> Patient File</Link>}
               {can.profile && <Link href={`/patients/${d.udid}?source=ot&returnTo=${encodeURIComponent(`/ot/${d.id}`)}`} className={btnBanner}><User size={12} /> Patient Profile</Link>}
             </div>
@@ -576,6 +611,7 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
           ? <CompletedRecord d={d} counselling={counselling} start={startTab} notes={<OtNotesPanel d={d} oc={oc} draft={draft} canEdit={can.notes} onSaved={refresh} unsaved={unsaved} embedded />} />
           : <OtNotesPanel d={d} oc={oc} draft={draft} canEdit={can.notes} onSaved={refresh} unsaved={unsaved} />}
         {undoDialog}
+      {movedPrompt}
         {abortWardDialog}
         {again && (
           <ConfirmDialog title={`${againLabel}?`} message="The notes of the aborted operation stay in the patient file. In OT the Draft OT Notes are verified again and the steps start over."
@@ -597,8 +633,8 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
   const actionBar = (
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 mt-2 mb-3 flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
-        {stage === "VERIFY" && <p className={msg}>Verify and freeze each form again in OT · <b className="tabular-nums">{verifiedCount}/{required.length}</b></p>}
-        {stage === "CONFIRM" && <p className={msg}>Every form is verified. Confirm once again to unlock Begin operation.</p>}
+        {stage === "VERIFY" && <p className={msg}>Check each form and freeze the ones that are open · <b className="tabular-nums">{verifiedCount}/{required.length}</b></p>}
+        {stage === "CONFIRM" && <p className={msg}>Every form is frozen. Check the previews, unfreeze any form to change it, then confirm to unlock Begin operation.</p>}
         {stage === "READY" && <p className={msg}>Everything confirmed by {oc.confirmedBy} at {fmtTime(oc.confirmedAt)}.</p>}
         {stage === "OPERATING" && <p className={msg}>Operation begun at {fmtTime(oc.begunAt)}. Record when anaesthesia is administered.{anaesthesiaLate && <span className="text-amber-700"> More than {ANAESTHESIA_DELAY_MIN} min: a reason will be asked.</span>}</p>}
         {stage === "ANAESTHESIA" && <p className={msg}>Anaesthesia administered at {fmtTime(oc.anaesthesiaAt)}.</p>}
@@ -622,7 +658,7 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
         )}
         {stage === "ENDED" && can.shiftWard && (
           <button disabled={pending || !oc.outcomeSavedAt} title={oc.outcomeSavedAt ? undefined : "Record the status first"}
-            onClick={() => setDialog("shift")}
+            onClick={goWard}
             className={`${btnPrimary} ${later && oc.outcomeSavedAt ? "ring-2 ring-offset-1 ring-[var(--color-primary-300)]" : ""}`}>
             <BedDouble size={14} /> Shift to ward
           </button>
@@ -632,21 +668,19 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
     </div>
   );
 
-  const twoCol = stage === "ENDED";
   const summaryCard = (
-    <div className={`rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden ${twoCol ? "lg:sticky lg:flex lg:flex-col" : ""}`}
-      style={twoCol ? { top: pinH + 8, maxHeight: `calc(100dvh - var(--rf-header-h, 56px) - ${pinH + 24}px)` } : undefined}>
+    <div className="ot-flat rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
       <button onClick={() => setShowSummary((v) => !v)} className="w-full flex items-center justify-between gap-2 px-4 py-2 text-left hover:bg-[var(--color-surface-sunken)]/60 shrink-0">
         <span className="text-sm font-bold text-[var(--color-ink-900)]">Patient Long Summary</span>
         {showSummary ? <ChevronUp size={16} className="text-[var(--color-ink-400)]" /> : <ChevronDown size={16} className="text-[var(--color-ink-400)]" />}
       </button>
-      {showSummary && <div className={`px-4 pb-3 overflow-y-auto ${twoCol ? "max-h-[380px] lg:max-h-none lg:flex-1 lg:min-h-0" : ""}`}><LongSummary visitId={d.visitId} complaint={d.complaint} diagnoses={d.diagnoses} /></div>}
+      {showSummary && <div className="px-4 pb-3 overflow-y-auto"><LongSummary visitId={d.visitId} complaint={d.complaint} diagnoses={d.diagnoses} /></div>}
     </div>
   );
 
   const barTabs: ChromeTab[] = tabs.map((t) => ({
     id: t.key, title: t.title, label: t.title,
-    icon: OT_VIEW_ONLY_TABS.includes(t.key) ? <FileText size={14} className="shrink-0 text-[var(--color-ink-400)]" />
+    icon: OT_VIEW_ONLY_TABS.includes(t.key) || OT_DRAFT_TABS.includes(t.key) ? <FileText size={14} className="shrink-0 text-[var(--color-ink-400)]" />
       : oc.verified[t.key] ? <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> : <Circle size={14} className="shrink-0 text-[var(--color-ink-300)]" />,
     colour: tabColour(d.tabColours?.[t.key]),
   }));
@@ -663,19 +697,35 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
 
       {earlierLine}
 
-      {/* While verifying: only the forms (Today's Long Summary is the first one). After Confirm: the summary; after End: summary | decisions side by side */}
+      {/* While verifying: only the forms (Today's Long Summary is the first one). After Confirm: the summary; after End: only the decisions */}
       {stage === "ENDED" ? (
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 items-start">
-          {summaryCard}
-          <Decisions d={d} oc={oc} draft={draft} can={can} steps={steps} outcome={outcome} unsaved={unsaved}
-            onRefresh={refresh}
-            onDischarge={() => setDialog("dischargeAsk")}
-            onShiftWard={can.shiftWard && oc.outcomeSavedAt ? () => setDialog("shift") : undefined} />
+        <div>
+          {summaryTab && (
+            <ChromeTabBar label="After the operation" dragDisabled activeId={summaryTab === "shown" ? "discharge" : "steps"}
+              onSelect={(k) => setSummaryTab(k === "discharge" ? "shown" : "behind")} onClose={() => setSummaryTab(null)}
+              tabs={[
+                { id: "steps", title: "After the operation", label: "After the operation", icon: <CheckCircle2 size={14} className="shrink-0 text-[var(--color-ink-400)]" /> },
+                { id: "discharge", title: "Discharge Summary", label: "Discharge Summary", icon: <FileText size={14} className="shrink-0 text-[var(--color-ink-400)]" />, closable: true },
+              ]} />
+          )}
+          {/* Both stay mounted, so nothing typed in one is lost while the other is shown */}
+          <div hidden={summaryTab === "shown"} className={summaryTab ? "[&>section]:rounded-tl-none" : ""}>
+        <Decisions d={d} oc={oc} draft={draft} can={can} steps={steps} outcome={outcome} unsaved={unsaved}
+          toWard={toWard} onToWard={() => { setToWard(true); setPickedStep(4); }} pickedStep={pickedStep} setPickedStep={setPickedStep}
+          onRefresh={refresh}
+          onDischarge={() => (summaryTab ? setSummaryTab("shown") : setDialog("dischargeAsk"))}
+          onShiftWard={can.shiftWard && oc.outcomeSavedAt ? () => setDialog("shift") : undefined} />
+          </div>
+          {summaryTab && (
+            <section hidden={summaryTab !== "shown"} className="ot-flat min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4">
+              <DischargeFromOt d={d} oc={oc} outcome={outcome} kept={keptSummary} onKeep={setKeptSummary} onDone={(udid) => { setSummaryTab(null); setLibraryFor(udid); }} />
+            </section>
+          )}
         </div>
       ) : !verifying ? summaryCard : (
         <div>
           <FormTabs activeId={sel?.key ?? ""} onSelect={(k) => { setError(""); setPicked(k); }} onError={setError} tabs={barTabs} />
-          <section className={`rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 min-w-0 space-y-3 ${sel?.key === tabs[0]?.key ? "rounded-tl-none" : ""}`}>
+          <section className={`ot-flat rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 min-w-0 space-y-3 ${sel?.key === tabs[0]?.key ? "rounded-tl-none" : ""}`}>
             {sel && (
               <>
                 <FormPanel key={sel.key} d={d} keyName={sel.form} title={sel.title} display={sel.display} row={rowOf(sel.form)}
@@ -683,8 +733,11 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
                   can={!viewOnly && !oc.verified[sel.key] ? { ...READ_ONLY, edit: can.notes } : READ_ONLY}
                   inOt ot={viewOnly ? undefined : {
                     frozen: oc.verified[sel.key] ?? null, canToggle: can.verify && !oc.confirmedAt,
-                    // The Draft OT Notes start open and are always verified
-                    edited: sel.key === "otNotes" || edited.has(sel.key),
+                    settling,
+                    draft: OT_DRAFT_TABS.includes(sel.key),
+                    edited: edited.has(sel.key),
+                    editing: editing.has(sel.key),
+                    setEditing: (on) => setEditing((s) => { if (s.has(sel.key) === on) return s; const n = new Set(s); if (on) n.add(sel.key); else n.delete(sel.key); return n; }),
                     setEdited: (on) => setEdited((s) => { if (s.has(sel.key) === on) return s; const n = new Set(s); if (on) n.add(sel.key); else n.delete(sel.key); return n; }),
                   }} onRefresh={refresh} headTop={pinH} />
               </>
@@ -694,6 +747,7 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
       )}
 
       {undoDialog}
+      {movedPrompt}
       {eyeFor && eyeFor !== "again" && <EyePrompt surgery={d.surgery} save={(eye) => setAdmissionEye(d.id, eye)} onSaved={() => { setDialog(eyeFor); setEyeFor(null); refresh(); }} onCancel={() => setEyeFor(null)} />}
       {dialog === "confirm" && (
         <ConfirmDialog title="Everything confirmed and verified?"
@@ -724,21 +778,20 @@ export function OtFile({ d, oc, items: given, draft, can, counselling = null, st
       )}
       {abortWardDialog}
       {dialog === "shift" && (
-        <ShiftWardDialog d={d} oc={oc} draft={draft} pending={pending} onNo={() => setDialog(null)}
-          onYes={() => (shiftLate ? setDialog("shiftReason") : run(() => saved(() => shiftToWard(d.id)), () => setDialog("shiftReason")))} />
+        <ShiftWardDialog d={d} oc={oc} draft={draft} pending={pending} error={error} onNo={() => setDialog(null)}
+          onYes={() => (shiftLate ? setDialog("shiftReason") : run(() => saved(() => shiftToWard(d.id)), () => setDialog("shiftReason"), () => setMoved(true)))} />
       )}
       {dialog === "shiftReason" && (
         <ReasonDialog title="Reason for the delay" storeKey="ot_shift_delay" keywords={SHIFT_DELAY_KEYWORDS}
           message={`More than ${SHIFT_DELAY_MIN} minutes passed between End operation and Shift to ward.`}
           confirmLabel="Shift to ward" pending={pending} error={error}
-          onConfirm={(r) => run(() => saved(() => shiftToWard(d.id, r)))} onClose={() => setDialog(null)} />
+          onConfirm={(r) => run(() => saved(() => shiftToWard(d.id, r)), undefined, () => setMoved(true))} onClose={() => setDialog(null)} />
       )}
       {dialog === "dischargeAsk" && (
         <ConfirmDialog title="Create the discharge summary?"
-          message="Discharging creates the full discharge summary from this file and opens it for a final review. It is signed with an OTP; the patient is then discharged and the file goes to the Patient Library."
-          confirmLabel="Yes, create summary" onConfirm={() => run(() => saved(async () => ({})), undefined, () => setDialog("discharge"))} onCancel={() => setDialog(null)} />
+          message="Discharging creates the full discharge summary from this file in its own tab for a final review. It is signed with an OTP; the patient is then discharged and the file goes to the Patient Library."
+          confirmLabel="Yes, create summary" onConfirm={() => run(() => saved(async () => ({})), undefined, () => setSummaryTab("shown"))} onCancel={() => setDialog(null)} />
       )}
-      {dialog === "discharge" && <DischargeFromOt d={d} oc={oc} outcome={outcome} onClose={() => setDialog(null)} onDone={(udid) => { setDialog(null); setLibraryFor(udid); }} />}
       {libraryPrompt}
     </div>
     </LeaveGuard>
@@ -845,8 +898,14 @@ function NowLater({ value, onPick, disabled }: { value: string | null; onPick: (
 /** The status as it is stored: spaces at the ends, and the details of an uneventful operation, do not count. */
 const statusKey = (o: OtOutcome) => JSON.stringify(o.eventful ? [o.reason, o.step, o.intraOp, o.postOp].map((x) => x.trim()) : []);
 
-function Decisions({ d, oc, draft, can, steps, outcome, unsaved, onRefresh, onDischarge, onShiftWard }: {
+/** The doctor's notes signed since the operation ended. */
+const postOpNotesOf = (d: FileData) => d.doctorNotes.filter((n) => isEmrCopy(n.data) && !!d.operationEndedAt && n.at >= d.operationEndedAt);
+
+function Decisions({ d, oc, draft, can, steps, outcome, unsaved, toWard, onToWard, pickedStep, setPickedStep, onRefresh, onDischarge, onShiftWard }: {
   d: FileData; oc: OtCaseData; draft: OtNotesData; can: OtCan; steps: string[]; outcome: OtOutcome; unsaved: Unsaved;
+  /** Shift to ward was chosen: the post-op notes come next. */
+  toWard: boolean; onToWard: () => void;
+  pickedStep: number | null; setPickedStep: (n: number | null) => void;
   onRefresh: () => void; onDischarge: () => void;
   onShiftWard?: () => void;
 }) {
@@ -865,30 +924,31 @@ function Decisions({ d, oc, draft, can, steps, outcome, unsaved, onRefresh, onDi
     const err = v === "LATER" ? await unsaved.current.get(kind)?.() : undefined;
     if (err) { setError(err); return; }
     const r = await saveOtOutcome(d.id, { ...outcome, [kind]: v });
-    if (r.error) setError(r.error); else { setError(""); setPickedStep(null); onRefresh(); }
+    if (r.error) setError(r.error); else { setError(""); setPickedStep(kind === "wardNotesChoice" ? 4 : null); onRefresh(); }
   });
 
   const notesDone = oc.otNotesChoice === "NOW" && !!oc.otNotesSavedAt;
-  const wardDone = oc.wardNotesChoice === "NOW" && d.forms.some((f) => f.key === "postOpNotes");
-  const allNow = notesDone && wardDone;
+  const wardDone = oc.wardNotesChoice === "NOW" && postOpNotesOf(d).length > 0;
+  const notesChosen = notesDone || oc.otNotesChoice === "LATER";
+  const postOpChosen = wardDone || oc.wardNotesChoice === "LATER";
   const s1 = statusSaved && !changed;
 
   // Steps in a row; only the current one is open. Saving moves on to the next.
   const STEPS = [
     { n: 1, label: "Status", open: true, done: s1 },
-    { n: 2, label: "OT notes", open: s1, done: notesDone || oc.otNotesChoice === "LATER" },
-    { n: 3, label: "Post-op notes", open: s1, done: wardDone || oc.wardNotesChoice === "LATER" },
-    { n: 4, label: "Ward or discharge?", open: allNow, done: false },
+    { n: 2, label: "OT notes", open: s1, done: notesChosen },
+    { n: 3, label: "Ward or discharge?", open: s1 && notesChosen, done: toWard },
+    // Only for a patient going to the ward
+    { n: 4, label: "Post-op notes", open: s1 && toWard, done: postOpChosen },
   ];
   const current = STEPS.find((x) => x.open && !x.done)?.n ?? [...STEPS].reverse().find((x) => x.open)?.n ?? 1;
-  const [pickedStep, setPickedStep] = useState<number | null>(null);
   const step = pickedStep && STEPS[pickedStep - 1].open ? pickedStep : current;
   const advance = () => { setPickedStep(null); onRefresh(); };
 
-  const title = ["Status of the operation", "Complete OT notes now or later?", "Complete post-op notes now or later?", "Move the patient to the ward, or discharge?"][step - 1];
+  const title = ["Status of the operation", "Complete OT notes now or later?", "Shift the patient to the ward, or discharge?", "Complete post-op notes now or later?"][step - 1];
 
   return (
-    <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] min-w-0">
+    <section className="ot-flat rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] min-w-0">
       <ol className="flex flex-wrap items-center gap-1 px-2 py-2 border-b border-[var(--color-border)]">
         {STEPS.map((x) => {
           const on = x.n === step;
@@ -943,20 +1003,25 @@ function Decisions({ d, oc, draft, can, steps, outcome, unsaved, onRefresh, onDi
 
         {step === 3 && (
           <>
-            <NowLater value={oc.wardNotesChoice} onPick={(v) => choose("wardNotesChoice", v)} disabled={pending || !can.notes} />
-            {oc.wardNotesChoice === "LATER" && <LaterNote what="the post-op notes from the IPD file" />}
+            <div className="flex flex-wrap gap-2">
+              {(can.shiftWard || can.notes) && <button onClick={onToWard} className={btnPrimary}><BedDouble size={14} /> Shift to ward</button>}
+              {can.discharge && <button onClick={onDischarge} disabled={!notesDone} title={notesDone ? undefined : "Complete and save the OT notes first"} className={btnGhost}><LogOut size={14} /> Discharge</button>}
+            </div>
+            <p className="mt-2 text-caption text-[var(--color-ink-500)]">
+              Shift to ward goes on to the post-op notes.{can.discharge ? (notesDone ? "" : " To discharge from here, complete and save the OT notes first.") : " Discharging needs the IPD Discharge permission."}
+            </p>
           </>
         )}
-        {statusSaved && oc.wardNotesChoice === "NOW" && <div hidden={step !== 3} className="mt-3"><WardNotes d={d} oc={oc} outcome={outcome} canEdit={can.notes} onSaved={advance} unsaved={unsaved} /></div>}
 
         {step === 4 && (
           <>
-            <div className="flex flex-wrap gap-2">
-              {onShiftWard && <button onClick={onShiftWard} className={btnPrimary}><BedDouble size={14} /> Shift to ward</button>}
-              {can.discharge && <button onClick={onDischarge} className={btnGhost}><LogOut size={14} /> Discharge</button>}
-            </div>
-            {!can.discharge && <p className="mt-2 text-caption text-[var(--color-ink-400)]">Discharging needs the IPD Discharge permission.</p>}
+            <NowLater value={oc.wardNotesChoice} onPick={(v) => choose("wardNotesChoice", v)} disabled={pending || !can.notes} />
+            {oc.wardNotesChoice === "LATER" && <LaterNote what="the post-op notes in Doctor's Notes, in the IPD file" />}
           </>
+        )}
+        {s1 && toWard && oc.wardNotesChoice === "NOW" && <div hidden={step !== 4} className="mt-3"><WardNotes d={d} canEdit={can.notes} onSaved={() => { setPickedStep(4); onRefresh(); }} unsaved={unsaved} /></div>}
+        {step === 4 && postOpChosen && onShiftWard && (
+          <div className="mt-3 flex justify-end"><button onClick={onShiftWard} className={btnPrimary}><BedDouble size={14} /> Shift to ward now</button></div>
         )}
 
         <div className="mt-2"><ErrorLine text={error} /></div>
@@ -968,7 +1033,7 @@ function Decisions({ d, oc, draft, can, steps, outcome, unsaved, onRefresh, onDi
 function LaterNote({ what }: { what: string }) {
   return (
     <p className="mt-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/60 px-3 py-2 text-sm text-[var(--color-ink-700)]">
-      Later: complete {what}. Next, use <b>Shift to ward</b> at the top.
+      Later: complete {what}. Next, use <b>Shift to ward</b>.
     </p>
   );
 }
@@ -991,7 +1056,7 @@ function notesCopyOf(d: FileData, oc: OtCaseData, draft: OtNotesData): OtNotesCo
 }
 
 /** Shift to ward: asks first, with a preview of the OT notes (draft until saved). */
-function ShiftWardDialog({ d, oc, draft, pending, onYes, onNo }: { d: FileData; oc: OtCaseData; draft: OtNotesData; pending: boolean; onYes: () => void; onNo: () => void }) {
+function ShiftWardDialog({ d, oc, draft, pending, error, onYes, onNo }: { d: FileData; oc: OtCaseData; draft: OtNotesData; pending: boolean; error: string; onYes: () => void; onNo: () => void }) {
   const notes = useMemo(() => notesCopyOf(d, oc, draft), [d, oc, draft]);
   return (
     <Modal title="Move the patient to the ward?" onClose={onNo} wide>
@@ -1007,6 +1072,7 @@ function ShiftWardDialog({ d, oc, draft, pending, onYes, onNo }: { d: FileData; 
           <OtNotesView value={notes} f={d} template={(d.defaults.otNotes as OtNotesData).steps} />
         </div>
       </div>
+      <div className="mt-2"><ErrorLine text={error} /></div>
       <div className="mt-4 flex justify-end gap-2">
         <button onClick={onNo} className={btnGhost}>No</button>
         <button disabled={pending} onClick={onYes} className={btnPrimary}><BedDouble size={14} /> Yes, move to ward</button>
@@ -1018,8 +1084,10 @@ function ShiftWardDialog({ d, oc, draft, pending, onYes, onNo }: { d: FileData; 
 function OtNotesPanel({ d, oc, draft, canEdit, onSaved, embedded, unsaved }: { d: FileData; oc: OtCaseData; draft: OtNotesData; canEdit: boolean; onSaved: () => void; embedded?: boolean; unsaved?: Unsaved }) {
   // Until something is typed, the notes follow the status and the times of the operation
   const from = JSON.stringify([oc.eventful, oc.eventReason, oc.eventStep, oc.intraOp, oc.postOp, d.shiftedToOtAt, oc.begunAt, oc.anaesthesiaAt, oc.endedAt, oc.abortedAt]);
-  const [state, setState] = useState(() => ({ from, value: notesCopyOf(d, oc, draft), touched: false }));
-  if (!state.touched && state.from !== from) setState({ from, value: notesCopyOf(d, oc, draft), touched: false });
+  const outcome: OtOutcome = { eventful: oc.eventful, reason: oc.eventReason, step: oc.eventStep, intraOp: oc.intraOp, postOp: oc.postOp };
+  const [state, setState] = useState(() => ({ from, outcome, value: notesCopyOf(d, oc, draft), touched: false }));
+  // Changed after typing here: only what the status wrote is replaced, what was typed stays
+  if (state.from !== from) setState({ from, outcome, touched: state.touched, value: state.touched && !oc.abortedAt ? withOutcome(state.value, state.outcome, outcome) : state.touched ? state.value : notesCopyOf(d, oc, draft) });
   const { value, touched } = state;
   const dirty = touched || !oc.otNotesSavedAt;
   const [error, setError] = useState("");
@@ -1045,7 +1113,7 @@ function OtNotesPanel({ d, oc, draft, canEdit, onSaved, embedded, unsaved }: { d
   useKeep(unsaved, "otNotesChoice", editable && touched, saveNow);
   useUnsaved({ label: "OT Notes", dirty: () => editable && touched, save: saveNow });
   return (
-    <div className={embedded ? "space-y-3" : "rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 space-y-3"}>
+    <div className={embedded ? "space-y-3" : "ot-flat rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 space-y-3"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!embedded && <h2 className="text-sm font-bold text-[var(--color-ink-900)]">OT Notes</h2>}
         <span className="text-caption text-[var(--color-ink-500)]">
@@ -1058,13 +1126,14 @@ function OtNotesPanel({ d, oc, draft, canEdit, onSaved, embedded, unsaved }: { d
             <Printer size={14} /> Print
           </button>
         )}
-        {editable && (
-          <button disabled={pending || !dirty} onClick={save} className={`${btnPrimary} ${oc.otNotes && d.canPrint ? "" : "ml-auto"}`}>
+        {/* One button at a time: Save while there is something to save, then Freeze */}
+        {editable && dirty && (
+          <button disabled={pending} onClick={save} className={`${btnPrimary} ${oc.otNotes && d.canPrint ? "" : "ml-auto"}`}>
             {pending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save OT notes
           </button>
         )}
-        {canEdit && !frozen && (oc.otNotes || editable) && (
-          <button type="button" disabled={pending} onClick={() => setAskFreeze(true)} className={btnGhost}><Lock size={14} /> Freeze</button>
+        {canEdit && !frozen && !(editable && dirty) && (oc.otNotes || editable) && (
+          <button type="button" disabled={pending} onClick={() => setAskFreeze(true)} className={`${btnGhost} ${oc.otNotes && d.canPrint ? "" : "ml-auto"}`}><Lock size={14} /> Freeze</button>
         )}
         {canEdit && frozen && open && (
           <button type="button" disabled={pending} onClick={() => act(() => unfreezeOtNotes(d.id))} className={btnGhost}><Unlock size={14} /> Unfreeze</button>
@@ -1089,71 +1158,22 @@ function OtNotesPanel({ d, oc, draft, canEdit, onSaved, embedded, unsaved }: { d
 
 /* ── Post-op notes / discharge summary, completed from OT ──────────────── */
 
-function WardNotes({ d, oc, outcome, canEdit, onSaved, unsaved }: { d: FileData; oc: OtCaseData; outcome: OtOutcome; canEdit: boolean; onSaved: () => void; unsaved: Unsaved }) {
-  const savedPostOp = d.forms.find((f) => f.key === "postOpNotes")?.data;
-
-  // Import the eventful details and the surgery day into the drafts
-  const first = (): PostOpData => {
-    const base = isV2(savedPostOp) ? (savedPostOp as PostOpData) : defaultPostOp();
-    if ((base.reviews ?? []).length || !oc.endedAt) return base;
-    const date = istDay(oc.endedAt);
-    return {
-      ...base,
-      reviews: [{
-        id: uid(), date, pod: "POD 0", vaRe: "", vaLe: "", iopRe: "", iopLe: "",
-        lids: "", conjunctiva: "", cornea: "", ac: "", pupil: "", lens: "", fundus: "",
-        complaints: "", plan: [outcome.eventful && outcome.postOp ? `Post-op management: ${outcome.postOp}` : "", "Continue post-op treatment as charted"].filter(Boolean).join("\n"),
-        by: d.me,
-      }],
-    };
-  };
-  // Until something is typed, the draft follows the status and the end of the operation
-  const from = JSON.stringify([outcome.eventful, outcome.postOp, oc.endedAt]);
-  const [state, setState] = useState(() => ({ from, value: first(), touched: false }));
-  if (!state.touched && state.from !== from) setState({ from, value: first(), touched: false });
-  const postOp = state.value;
-  const dirty = state.touched || !isV2(savedPostOp);
-  // Read while leaving, when a review just saved in the form has not been drawn yet
-  const latest = useRef<PostOpData | null>(null);
-  const [error, setError] = useState("");
-  const [pending, start] = useTransition();
-
-  const saveNow = async () => {
-    const r = await saveOtWardForm(d.id, "postOpNotes", latest.current ?? postOp);
-    if (r.error) { setError(r.error); return r.error; }
-    setError("");
-    latest.current = null;
-    setState((s) => ({ ...s, touched: false }));
-    return undefined;
-  };
-  const save = () => start(async () => { if (!(await saveNow())) onSaved(); });
-  useKeep(unsaved, "wardNotesChoice", canEdit && state.touched, saveNow);
-  useUnsaved({ label: "Post-op Notes", dirty: () => canEdit && !!latest.current, save: saveNow });
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {canEdit && (
-          <button disabled={pending || !dirty} onClick={save} className={`${btnPrimary} ml-auto`}>
-            {pending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save post-op notes
-          </button>
-        )}
-      </div>
-      <p className="text-caption text-[var(--color-ink-400)]">Saved into the patient file. They stay editable in IPD until discharge.</p>
-      <PostOpForm value={postOp} change={(v) => { latest.current = v; setState((s) => ({ ...s, value: v, touched: true })); }} saveNow={async () => undefined}
-        editable={canEdit} canLog={false} addLog={async () => undefined} log={[]} f={d} />
-      <ErrorLine text={error} />
-    </div>
-  );
+/** Post-op notes: the Doctor's Notes themselves, kept in the same list of the patient file. */
+function WardNotes({ d, canEdit, onSaved, unsaved }: { d: FileData; canEdit: boolean; onSaved: () => void; unsaved: Unsaved }) {
+  const editing = useRef<(() => boolean) | null>(null);
+  // A note is signed by its doctor, never by moving on
+  useKeep(unsaved, "wardNotesChoice", canEdit, async () => (editing.current?.() ? "Finalize & Sign the post-op note first, or cancel it." : undefined));
+  return <DoctorNotes d={d} can={{ ...READ_ONLY, doctorNotes: canEdit }} openNew={postOpNotesOf(d).length === 0} inOt editing={editing} onRefresh={onSaved} />;
 }
 
 /* ── Discharge now (summary signed with OTP) ───────────────────────────── */
 
-function DischargeFromOt({ d, oc, outcome, onClose, onDone }: { d: FileData; oc: OtCaseData; outcome: OtOutcome; onClose: () => void; onDone: (udid: string) => void }) {
-  const saved = d.forms.find((f) => f.key === "discharge")?.data;
-  // The summary is created now, from the file and the operation just done
-  const [opened] = useState<DischargeData>(() => {
-    const base = isDischargeData(saved) ? normalizeDischarge(saved, d.orders) : (d.defaults.discharge as DischargeData);
+function DischargeFromOt({ d, oc, outcome, kept, onKeep, onDone }: { d: FileData; oc: OtCaseData; outcome: OtOutcome; /** Edits left in the summary when it was closed. */ kept: DischargeData | null; onKeep: (v: DischargeData | null) => void; onDone: (udid: string) => void }) {
+  const saved = kept ?? d.forms.find((f) => f.key === "discharge")?.data;
+  // Created from the file and the operation just done, or opened again as it was left
+  const build = (from: unknown): DischargeData => {
+    const file = d.defaults.discharge as DischargeData;
+    const base = isDischargeData(from) ? reopenDischarge(from, file, d.orders) : file;
     return {
       ...base,
       procedure: {
@@ -1166,16 +1186,15 @@ function DischargeFromOt({ d, oc, outcome, onClose, onDone }: { d: FileData; oc:
         events: base.procedure.events || eventText(outcome),
       },
     };
+  };
+  const [opened] = useState(() => build(saved));
+  const { text: typed, setText, saveState, saveError, signWith, canClear, clear, round } = useDischargeDraft({
+    opened, fresh: () => build(null), hasSaved: isDischargeData(saved), resumed: !!kept, onKeep, save: (v) => saveOtWardForm(d.id, "discharge", v),
   });
-  const [text, setText] = useState(opened);
-  const [notes, setNotes] = useState("");
-  const [kept, setKept] = useState(opened);
-  useUnsaved({
-    label: "Discharge Summary",
-    hint: notes.trim() ? "the additional notes are kept only when you sign" : undefined,
-    dirty: () => text !== kept || !!notes.trim(),
-    save: async () => { const r = await saveOtWardForm(d.id, "discharge", text); if (!r.error) setKept(text); return r.error; },
-  });
+  // What is only read from the file follows it, also when the status or the OT notes change while this tab is open
+  const text = build(typed);
+  const notes = text.remarks ?? "";
+  const setNotes = (v: string) => setText({ ...text, remarks: v });
   const [sentTo, setSentTo] = useState("");
   const [testCode, setTestCode] = useState("");
   const [code, setCode] = useState("");
@@ -1187,41 +1206,38 @@ function DischargeFromOt({ d, oc, outcome, onClose, onDone }: { d: FileData; oc:
     if (r.error) setError(r.error); else { setSentTo(r.email ?? "your email"); setTestCode(r.testCode ?? ""); }
   });
   const sign = () => start(async () => {
-    const r = await dischargeFromOt(d.id, code, text, notes);
-    if (r.error) setError(r.error); else onDone(r.udid ?? d.udid);
+    let udid = d.udid;
+    const err = await signWith(async () => { const r = await dischargeFromOt(d.id, code, text, notes); udid = r.udid ?? udid; return r; });
+    if (err) setError(err); else onDone(udid);
   });
   return (
-    <Modal title="Discharge summary · review & sign" onClose={onClose} sheet>
-      <div className="space-y-4">
-        <div className="rounded-xl bg-[var(--color-surface-sunken)]/50 p-2">
-          <DischargeEditor value={text} onChange={setText} editable ctx={dischargeCtx(d)} />
-        </div>
-        <div>
-          <label className={labelCls}>Additional notes (optional)</label>
-          {/* Keyword chips with "+ Custom" and a type-ahead list */}
-          <div className="mb-1.5"><ChipRow storeKey={FIELD_OPTIONS.billingRemarks.storeKey} builtIns={FIELD_OPTIONS.billingRemarks.builtIns} prefix="+ " isOn={(x) => notes.includes(x)} onPick={(x) => setNotes(notes.includes(x) ? notes : (notes.trim() ? `${notes.trim()}, ${x}` : x))} onRemove={(x) => setNotes(removeCsv(notes, x))} /></div>
-          <SuggestField storeKey={FIELD_OPTIONS.billingRemarks.storeKey} builtIns={FIELD_OPTIONS.billingRemarks.builtIns} value={notes} onChange={setNotes}>
-            {(sp) => <textarea {...sp} value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="e.g. insurance, billing remarks…" className={inputCls} />}
-          </SuggestField>
-        </div>
-        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/50 p-3 space-y-2">
-          <p className="text-sm font-semibold text-[var(--color-ink-800)]">Sign with OTP</p>
-          {sentTo ? (
-            <>
-              <p className="text-caption text-[var(--color-ink-500)]">A 6-digit code was sent to {sentTo}. It expires in 5 minutes.</p>
-              {testCode && <p className="rounded-lg bg-amber-50 px-3 py-2 text-caption font-medium text-amber-800">Test site, no email is sent. Your code is <span className="font-bold tracking-[0.2em] tabular-nums">{testCode}</span></p>}
-              <div className="flex flex-wrap gap-2">
-                <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="Enter OTP" className={`${inputCls} max-w-[160px] tracking-[0.3em] font-semibold`} />
-                <button disabled={pending || code.length !== 6} onClick={sign} className={btnPrimary}><ShieldCheck size={14} /> Sign & Discharge</button>
-                <button disabled={pending} onClick={sendOtp} className={btnGhost}>Resend</button>
-              </div>
-            </>
-          ) : (
-            <button disabled={pending || !text.diagnosis.trim()} onClick={sendOtp} title={text.diagnosis.trim() ? undefined : "Add the diagnosis first"} className={btnPrimary}>Send OTP to my email</button>
-          )}
-          <ErrorLine text={error} />
-        </div>
+    <div className="space-y-4">
+      <DischargeEditor key={round} value={text} onChange={setText} editable ctx={dischargeCtx(d)} onClear={canClear && !pending ? clear : undefined} />
+      <div>
+        <label className={labelCls}>Additional notes (optional)</label>
+        {/* Keyword chips with "+ Custom" and a type-ahead list */}
+        <div className="mb-1.5"><ChipRow storeKey={FIELD_OPTIONS.billingRemarks.storeKey} builtIns={FIELD_OPTIONS.billingRemarks.builtIns} prefix="+ " isOn={(x) => notes.includes(x)} onPick={(x) => setNotes(notes.includes(x) ? notes : (notes.trim() ? `${notes.trim()}, ${x}` : x))} onRemove={(x) => setNotes(removeCsv(notes, x))} /></div>
+        <SuggestField storeKey={FIELD_OPTIONS.billingRemarks.storeKey} builtIns={FIELD_OPTIONS.billingRemarks.builtIns} value={notes} onChange={setNotes}>
+          {(sp) => <textarea {...sp} value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="e.g. insurance, billing remarks…" className={inputCls} />}
+        </SuggestField>
       </div>
-    </Modal>
+      <div className="border-t border-[var(--color-border)] pt-3 space-y-2">
+        <p className="flex items-center gap-3 text-sm font-semibold text-[var(--color-ink-800)]">Sign with OTP <SaveIndicator state={saveState} /></p>
+        {sentTo ? (
+          <>
+            <p className="text-caption text-[var(--color-ink-500)]">A 6-digit code was sent to {sentTo}. It expires in 5 minutes.</p>
+            {testCode && <p className="rounded-lg bg-amber-50 px-3 py-2 text-caption font-medium text-amber-800">Test site, no email is sent. Your code is <span className="font-bold tracking-[0.2em] tabular-nums">{testCode}</span></p>}
+            <div className="flex flex-wrap gap-2">
+              <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="Enter OTP" className={`${inputCls} max-w-[160px] tracking-[0.3em] font-semibold`} />
+              <button disabled={pending || code.length !== 6} onClick={sign} className={btnPrimary}><ShieldCheck size={14} /> Sign & Discharge</button>
+              <button disabled={pending} onClick={sendOtp} className={btnGhost}>Resend</button>
+            </div>
+          </>
+        ) : (
+          <button disabled={pending || !text.diagnosis.trim()} onClick={sendOtp} title={text.diagnosis.trim() ? undefined : "Add the diagnosis first"} className={btnPrimary}>Send OTP to my email</button>
+        )}
+        <ErrorLine text={error || saveError} />
+      </div>
+    </div>
   );
 }

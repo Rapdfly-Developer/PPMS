@@ -1,4 +1,6 @@
 // Server-only: builds the IPD patient file (shared by the IPD file page and the OT file page).
+import { INV_NOTE_PERMS } from "@/lib/investigation-note";
+import { LINK_PERMS } from "@/lib/relations";
 import { loadRelatedPatients } from "@/lib/related-patients";
 import { prisma } from "@/lib/prisma";
 import { istDayRange, istTodayStr } from "@/lib/ist";
@@ -12,6 +14,7 @@ import {
   completeEducation, defaultTreatment, educationAdvice, educationStage, emrMedsToOrders, isV2, type EducationData, type FormContext,
   upgradeConsents,
 } from "@/lib/ipd-forms";
+import { loadAdmissionOphthal } from "@/lib/discharge-record";
 import { getOwnerDoctorId } from "@/lib/role-permissions";
 import { allergyLine, latestDrugAllergy } from "@/lib/care-sync";
 import { implantFromCounselling, parseCounsellingConsents, parseCounsellingEducation, parseCounsellingImplant } from "@/lib/counselling-sheets";
@@ -59,6 +62,7 @@ const ACTIVITY_TEXT: Record<string, string> = {
   PHOTO_ADDED: "Photo attached",
   SHIFTED_TO_OT: "Shifted to OT",
   OT_FORM_VERIFIED: "Form verified in OT",
+  OT_FORMS_FROZEN_ON_OPEN: "Forms left open were frozen when the OT file was opened",
   OT_CONFIRMED: "Everything confirmed and verified in OT",
   OT_BEGUN: "Operation begun",
   OT_ANAESTHESIA: "Anaesthesia administered",
@@ -230,6 +234,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
       surgeryNotes: cv.advisedSurgeryNotes,
       implant: counselling.implant ?? cv.advisedSurgeryImplant ?? "",
       dateOfSurgery: (counselling.dateOfSurgery ?? cv.advisedSurgeryDate)?.toISOString() ?? "",
+      operatedOn: operatedAt(a.otCase)?.toISOString() ?? null,
       implantInfo: parseCounsellingImplant(counselling.implantDetails),
       payment: paymentLabel(counselling.paymentMode, counselling.paymentType),
       payerLabel: cashless?.nameLabel ?? "", payer: cashless ? counselling.schemeName ?? "" : "",
@@ -333,7 +338,8 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     visitOpen: v.status !== "CLOSED" || (!!v.finalizedAt && istTodayStr(v.finalizedAt) === istTodayStr()),
     udid,
     returnTo: returnTo && returnTo.startsWith("/") ? returnTo : `/patients/${udid}?source=ipd&returnTo=${encodeURIComponent("/ipd")}`,
-    patient: { name: v.patient.name, age: v.patient.age, sex: v.patient.sex, id: v.patient.uhid ?? udid, mobile: v.patient.mobile, photoUrl: v.patient.photoUrl, related: (await loadRelatedPatients([v.patient.id])).get(v.patient.id) ?? [] },
+    patient: { name: v.patient.name, age: v.patient.age, sex: v.patient.sex, id: v.patient.uhid ?? udid, mobile: v.patient.mobile, photoUrl: v.patient.photoUrl, related: (await loadRelatedPatients([v.patient.id])).get(v.patient.id) ?? [],
+      linkId: LINK_PERMS.some((p) => userCan(user, p)) ? v.patient.id : null },
     doctor: v.doctor.name,
     hospital: v.hospital.name,
     letterhead: {
@@ -354,6 +360,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     // The same permissions the order and report actions ask for (ipd/actions.ts)
     canOrder: ["ipd.edit", "emr.edit", "investigations.create"].some((p) => userCan(user, p)),
     canReport: ["ipd.edit", "emr.edit", "emr.labReports.upload", "emr.labReports.edit", "investigations.edit"].some((p) => userCan(user, p)),
+    canNote: INV_NOTE_PERMS.some((p) => userCan(user, p)),
     canEmr: userCan(user, "emr.view"),
     surgeryLocked: a.status === "DISCHARGED" || (!!a.otCase?.begunAt && !a.otCase.abortedAt),
     aborted: !!a.otCase?.abortedAt,
@@ -375,6 +382,8 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     dischargedAt: a.dischargedAt?.toISOString() ?? null,
     libraryDue: a.status === "DISCHARGED" && a.libraryAt && a.libraryAt > new Date() ? a.libraryAt.toISOString() : null,
     latestVisit: latest ? { id: latest.id, date: latest.date.toISOString(), complaint: latest.generalExam?.chiefComplaint ?? null, diagnoses: latest.diagnoses } : null,
+    // A signed summary carries its own
+    admissionOphthal: a.status === "DISCHARGED" ? null : await loadAdmissionOphthal(a.id, scope),
     dischargedBy: a.dischargedBy,
     dischargeNotes: a.dischargeNotes,
     payment: counselling
@@ -405,6 +414,7 @@ export async function loadIpdFileData(admissionId: string, user: SessionUser, re
     me: user.name,
     templates,
     ctx,
+    operationEndedAt: a.otCase?.endedAt && !a.otCase.abortedAt ? a.otCase.endedAt.toISOString() : null,
     postOpMeds: (education.meds ?? []).filter((m) => m.name.trim()).map((m) => [m.name.trim(), m.dose, m.eye, m.frequency].filter(Boolean).join(" ")),
     emrMeds: v.medications.map((m) => ({ name: m.drugName, dose: m.dosage ?? "", frequency: m.frequency ?? "", route: m.route ?? "", eye: m.laterality ?? "", instructions: m.instructions ?? "" })),
   };

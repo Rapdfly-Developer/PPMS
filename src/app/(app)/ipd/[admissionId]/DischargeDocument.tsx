@@ -5,8 +5,10 @@
 import type { ReactNode } from "react";
 import { SurgeryInline } from "@/components/ui/SurgeryInline";
 import { toDateDay } from "@/lib/ist";
+import { hasOphthal } from "@/lib/print-sections";
 import { NoteSummaryFixed } from "./NoteSummary";
-import { applyLayout, placedSections, type LastDoctorNote, admissionTypeText, dischargeTypeLabel, durationEnd, wardTypeText, type DischargeData } from "@/lib/ipd";
+import { AdmissionOphthalView, DischargeOphthalView } from "./AdmissionOphthalView";
+import { applyLayout, withLastNote, ophthalOfNote, parseEvents, placedSections, showsOphthal, type AdmissionOphthal, type LastDoctorNote, admissionTypeText, dischargeTypeLabel, durationEnd, wardTypeText, type DischargeData } from "@/lib/ipd";
 import { IpdPrintHeader } from "@/app/ipd-print/IpdPrintHeader";
 import { EmrSummaryView, presetSections, type LatestVisit } from "./EmrSummaryView";
 
@@ -22,6 +24,8 @@ export interface DischargeHeader {
   latestVisit?: LatestVisit | null;
   /** That visit's EMR data, when loaded on the server (the print page). */
   latestVisitData?: unknown;
+  /** The Ophthal tab at the time of admission; a signed summary carries its own. */
+  admissionOphthal?: AdmissionOphthal | null;
   /** The last doctor's note before discharge, for Condition at discharge. */
   lastNote?: LastDoctorNote | null;
 }
@@ -115,19 +119,27 @@ function Grid({ head, rows, widths }: { head: string[]; rows: React.ReactNode[][
 
 export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: DischargeData }) {
   // Sections the doctor removed leave no trace in the printed summary
-  const s = applyLayout(saved);
+  const s = applyLayout(h.signed ? saved : withLastNote(saved, h.lastNote));
   const placed = saved.layout ? placedSections(saved.layout) : null;
   const surgical = has(s.procedure.name, s.procedure.implant);
+  const events = parseEvents(s.procedure.events);
   const diagnoses = lines(s.diagnosis);
   const consultant = s.consultant || h.doctor;
   const procedure = [s.procedure.eye, s.procedure.name].filter(Boolean).join(" ");
 
-  // Vision and IOP, on admission and at discharge, in one table
+  // Signed before the Ophthal tab stood under Examination on admission: shown as it was signed
+  const oldExam = !!h.signed && saved.admissionOphthal === undefined;
+  const onAdmission = placed && !placed.has("exam") ? null : h.signed ? saved.admissionOphthal : h.admissionOphthal;
+
+  // The same for the condition at discharge, now the Ophthal part of the latest doctor's note
+  const oldCondition = !!h.signed && saved.dischargeOphthal === undefined;
+  const noteExam = h.signed ? saved.dischargeOphthal : ophthalOfNote(h.lastNote);
+  const atDischarge = noteExam && (!placed || placed.has("condition")) && hasOphthal(noteExam.data) ? noteExam : null;
+
+  // Vision and IOP in one table
   const eyeRows = ([
-    ["Vision on admission", s.findings.vaRe, s.findings.vaLe],
-    ["IOP on admission", s.findings.iopRe, s.findings.iopLe],
-    ["Vision at discharge", s.condition.vaRe, s.condition.vaLe],
-    ["IOP at discharge", s.condition.iopRe, s.condition.iopLe],
+    ...(oldExam ? [["Vision on admission", s.findings.vaRe, s.findings.vaLe], ["IOP on admission", s.findings.iopRe, s.findings.iopLe]] : []),
+    ...(oldCondition ? [["Vision at discharge", s.condition.vaRe, s.condition.vaLe], ["IOP at discharge", s.condition.iopRe, s.condition.iopLe]] : []),
   ] as [string, string, string][]).filter(([, re, le]) => has(re, le));
 
   const tag = (text: string, color: string) => (
@@ -204,7 +216,8 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
               <p><Label>Allergies: </Label>{s.allergies || "None known"}</p>
             </Row>
           )}
-          {(eyeRows.length > 0 || has(s.findings.anterior, s.findings.posterior, s.condition.eye)) && (
+          {onAdmission && <Row title="Examination on admission"><div className="dc-plain"><AdmissionOphthalView exam={onAdmission} /></div></Row>}
+          {(eyeRows.length > 0 || (oldExam && has(s.findings.anterior, s.findings.posterior)) || (oldCondition && has(s.condition.eye))) && (
             <Row title="Examination">
               {eyeRows.length > 0 && (
                 <div className="mb-1">
@@ -212,9 +225,9 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
                     rows={eyeRows.map(([k, re, le]) => [<span key="k" className="font-semibold">{k}</span>, re || "-", le || "-"])} />
                 </div>
               )}
-              {has(s.findings.anterior) && <p><Label>Anterior segment (on admission): </Label>{lines(s.findings.anterior).join("; ")}</p>}
-              {has(s.findings.posterior) && <p><Label>Posterior segment (on admission): </Label>{lines(s.findings.posterior).join("; ")}</p>}
-              {has(s.condition.eye) && <p><Label>Operated / affected eye at discharge: </Label>{s.condition.eye}</p>}
+              {oldExam && has(s.findings.anterior) && <p><Label>Anterior segment (on admission): </Label>{lines(s.findings.anterior).join("; ")}</p>}
+              {oldExam && has(s.findings.posterior) && <p><Label>Posterior segment (on admission): </Label>{lines(s.findings.posterior).join("; ")}</p>}
+              {oldCondition && has(s.condition.eye) && <p><Label>Operated / affected eye at discharge: </Label>{s.condition.eye}</p>}
             </Row>
           )}
           {((s.invList?.length ?? 0) > 0 || has(s.investigations)) && (
@@ -222,7 +235,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
               {s.invList && s.invList.length > 0 && (
                 <Grid head={["Eye", "Investigation", "Done on", "Report"]} widths={["10%", "46%", "20%", "24%"]}
                   rows={s.invList.map((r) => [
-                    r.eye || "-", <span key="t" className="font-semibold">{r.test}</span>, day(r.ordered) || "-",
+                    r.eye || "-", <span key="t"><span className="font-semibold">{r.test}</span>{r.note && <span className="block whitespace-pre-line text-[12.5px]">{r.note}</span>}</span>, day(r.ordered) || "-",
                     r.received ? `Received ${day(r.received)}` : <span key="p" className="font-bold">Pending</span>,
                   ])} />
               )}
@@ -231,7 +244,7 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
                 : <Bullets v={s.investigations} />)}
             </Row>
           )}
-          {h.latestVisit && (!placed || placed.has("emrSummary")) && (() => {
+          {h.latestVisit && showsOphthal(saved, !!h.signed) && (() => {
             const emr = saved.emrSummary ?? { mode: "long" as const, sections: presetSections("long") };
             return (
               <Row title={`Ophthal summary (${emr.mode === "short" ? "short" : emr.mode === "long" ? "long" : "custom"}), ${day(h.latestVisit.date)}`}>
@@ -246,11 +259,20 @@ export function DischargeDocument({ h, s: saved }: { h: DischargeHeader; s: Disc
                   <span key="p" className="font-semibold">{procedure ? <SurgeryInline eye={s.procedure.eye} surgery={s.procedure.name} /> : "-"}</span>, day(s.procedure.date) || "-",
                   s.procedure.anaesthesia || "-", s.procedure.implant || "-", s.procedure.surgeon ? dr(s.procedure.surgeon) : "-",
                 ]]} />
-              {has(s.procedure.events) && <p className="mt-1"><Label>Intra-operative: </Label>{s.procedure.events}</p>}
+              {has(s.procedure.events) && (events.eventful ? (
+                <div className="mt-2">
+                  <p className="font-bold">Eventful</p>
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-0.5">
+                    {events.facts.map((x, i) => <p key={i}><Label>{x.label}: </Label>{x.value}</p>)}
+                    {events.other.length > 0 && <p className="col-span-2"><Label>{events.facts.length ? "Also" : "Events"}: </Label>{events.other.join("; ")}</p>}
+                  </div>
+                </div>
+              ) : <p className="mt-1"><Label>Intra-operative: </Label>Uneventful</p>)}
             </Row>
           )}
           {has(s.course) && <Row title="Course in hospital"><Course v={s.course} /></Row>}
-          {(h.lastNote || has(s.condition.general)) && (!placed || placed.has("condition")) && (
+          {atDischarge && <Row title="Condition at discharge"><div className="dc-plain"><DischargeOphthalView exam={atDischarge} /></div></Row>}
+          {oldCondition && (h.lastNote || has(s.condition.general)) && (!placed || placed.has("condition")) && (
             <Row title="Condition at discharge">
               {has(s.condition.general) && <p className="mb-1.5"><Label>General condition: </Label>{s.condition.general}</p>}
               {h.lastNote && (

@@ -15,8 +15,10 @@ export async function verifyAgainInOt(admissionIds: string[]) {
     where: { admissionId: { in: admissionIds }, key: { in: FREEZABLE_KEYS }, frozen: true, admission: { is: { status: "IN_OT", otCase: { is: { begunAt: null } } } } },
     data: { frozen: false, frozenAt: null, frozenBy: null },
   });
+  const at = new Date().toISOString();
+  const verified = JSON.stringify(Object.fromEntries(FREEZABLE_KEYS.map((k) => [k, { by: "", at, open: true, recheck: true }])));
   return prisma.otCase.updateMany({
     where: { admissionId: { in: admissionIds }, begunAt: null, admission: { is: { status: "IN_OT" } } },
-    data: { verified: "{}", confirmedAt: null, confirmedBy: null },
+    data: { verified, confirmedAt: null, confirmedBy: null },
   });
 }

@@ -25,12 +25,12 @@ export const PERMISSION_GROUPS: {
     ],
   },
 
-  // ── OPD ──────────────────────────────────────────────────────────────────
+  // ── Today's Queue ──────────────────────────────────────────────────────────────────
   {
-    category: "OPD",
+    category: "Today's Queue",
     permissions: [
-      { key: "opd.view",             label: "View OPD Queue",        description: "See today's queue and the partial-dispense list" },
-      { key: "opd.walkin.create",    label: "Add Walk-in Patient",   description: "Start a new encounter from the OPD screen" },
+      { key: "opd.view",             label: "View Today's Queue",    description: "See the queue and the partial-dispense list" },
+      { key: "opd.walkin.create",    label: "Add Walk-in Patient",   description: "Start a new encounter from the Today's Queue screen" },
       { key: "opd.queue.manage",     label: "Manage Queue",          description: "Move a waiting patient back to their appointment time" },
       { key: "opd.dispense",         label: "Mark Dispensed",        description: "Move a patient to fully dispensed status" },
       { key: "opd.partialDispense",  label: "Partial Dispense",      description: "Move a patient to partial-dispense (awaiting investigations)" },
@@ -205,7 +205,7 @@ export const PERMISSION_GROUPS: {
   {
     category: "IPD",
     permissions: [
-      { key: "ipd.view",        label: "View IPD",               description: "See admitted patients, today's IPD list in OPD, and open the patient file" },
+      { key: "ipd.view",        label: "View IPD",               description: "See admitted patients, today's IPD list in Today's Queue, and open the patient file" },
       { key: "ipd.admit",       label: "Admit Patient",          description: "Use the Admit tab in the EMR, and change the type of admission" },
       { key: "ipd.edit",        label: "Fill Patient File",      description: "Fill, freeze and attach photos to the patient file forms; treatment, nurse notes, ward, floor and file no." },
       { key: "ipd.doctorNotes", label: "Write Doctor's Notes",   description: "Add and edit Doctor's Notes in the patient file, with their medicine changes" },
@@ -219,7 +219,7 @@ export const PERMISSION_GROUPS: {
   {
     category: "OT",
     permissions: [
-      { key: "ot.view",      label: "View OT",              description: "See the OT lists, today's OT list in OPD, and open the OT file" },
+      { key: "ot.view",      label: "View OT",              description: "See the OT lists, today's OT list in Today's Queue, and open the OT file" },
       { key: "ot.arrange",   label: "Arrange OT Order",     description: "Drag the patient cards to set who goes first" },
       { key: "ot.verify",    label: "Verify Forms in OT",   description: "Unfreeze, verify and freeze the forms in OT and give the final confirmation" },
       { key: "ot.operate",   label: "Run the Operation",    description: "Begin operation, anaesthesia, end operation, abort, and record the status; correct or uncheck these steps" },

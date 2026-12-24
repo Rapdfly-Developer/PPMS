@@ -3,6 +3,7 @@
 
 import { toDateDay } from "./ist";
 import { medsOf, parsePostOp, type EmrCopy } from "./ipd-emr-copy";
+import { onlyOphthal } from "./print-sections";
 
 export type AdmissionType = "CONSERVATIVE" | "PRE_OP" | "OTHERS";
 export type IpdStatus = "ADMITTED" | "IN_OT" | "POST_OP" | "DISCHARGED";
@@ -23,6 +24,11 @@ export const IPD_STATUS_LABEL: Record<IpdStatus, string> = {
   POST_OP: "Post-op Ward",
   DISCHARGED: "Discharged",
 };
+
+/** Back in the ward after an aborted operation: still waiting for surgery, so listed and named as Pre-op, not Post-op. */
+export const backFromAbort = (r: { status: string; aborted: boolean }): boolean => r.aborted && r.status === "POST_OP";
+export const ipdStatusLabel = (r: { status: string; aborted: boolean }): string =>
+  backFromAbort(r) ? "Pre-op, aborted" : IPD_STATUS_LABEL[r.status as IpdStatus] ?? r.status;
 
 export function admissionTypeText(type: string, other?: string | null): string {
   if (type === "OTHERS" && other?.trim()) return other.trim();
@@ -78,7 +84,8 @@ export function formsFor(type: string): FormDef[] {
 
 /** Tabs that can be picked for the file (besides the two it always has). */
 export function tabChoices(type: string, hasCounselling: boolean): FormDef[] {
-  return formsFor(type).filter((f) => !f.atDischarge && !ALWAYS_TABS.includes(f.key) && (f.key !== "counselling" || hasCounselling));
+  // Post-op notes are doctor's notes now; the old tab stays only on files that have entries in it
+  return formsFor(type).filter((f) => !f.atDischarge && f.key !== "postOpNotes" && !ALWAYS_TABS.includes(f.key) && (f.key !== "counselling" || hasCounselling));
 }
 
 /** The file's fixed tabs, in order: the two it always has + the ones chosen for it. */
@@ -97,14 +104,16 @@ export const OT_VIEW_ONLY_TABS: string[] = ["summary", "treatment"];
 /** Tabs of the file that OT does not show among its forms. */
 export const OT_HIDDEN_TABS: string[] = ["postOpNotes"];
 
+/** Not frozen or verified before the operation: the OT notes are frozen only once it has ended. */
+export const OT_DRAFT_TABS: string[] = ["otNotes"];
+
 /**
- * Forms to be frozen in OT before Confirm. All of them start frozen and can be unfrozen to edit, except the
- * Draft OT Notes, which start open and are verified there (see otVerified).
+ * Forms to be frozen in OT before Confirm. All of them start frozen and can be unfrozen to edit (see otVerified).
  */
 export function otRequiredKeys(type: string, formKeys: string[], fileTabs: string[]): string[] {
   return [
     ...tabsFor(type, fileTabs).flatMap((f): string[] => (f.key === "education" ? ["education", "diet"] : [f.key]))
-      .filter((k) => !OT_VIEW_ONLY_TABS.includes(k) && !OT_HIDDEN_TABS.includes(k)),
+      .filter((k) => !OT_VIEW_ONLY_TABS.includes(k) && !OT_HIDDEN_TABS.includes(k) && !OT_DRAFT_TABS.includes(k)),
     ...formKeys.filter(isCustomKey),
   ];
 }
@@ -117,8 +126,8 @@ export function otRequiredKeys(type: string, formKeys: string[], fileTabs: strin
  * counts as confirmed for Shift to OT. All other forms lock when frozen.
  * Nothing is editable while the patient is in OT or after discharge.
  */
-/** The forms open for editing by default in OT; the others can be edited there after a warning. */
-export const OT_EDITABLE_KEYS: string[] = ["nurse", "otNotes", "postOpNotes"];
+/** The forms the ward can still fill while the patient is in OT. The Draft OT Notes are edited in OT. */
+export const OT_EDITABLE_KEYS: string[] = ["nurse", "postOpNotes"];
 
 /** inOtFile: the form is opened from the OT screen, where every form can be edited (others after a warning). */
 export function formEditable(key: string, frozen: boolean, status: string, inOtFile = false): boolean {
@@ -390,15 +399,31 @@ export const DISCHARGE_TYPES = [
   { value: "REFERRED", label: "Referred" },
 ] as const;
 
-export interface DischargeInvestigation { id: string; test: string; eye: string; ordered: string; received: string }
+export interface DischargeInvestigation { id: string; test: string; eye: string; ordered: string; received: string; /** The doctor's notes on the report. */ note?: string }
 
-type OrderLike = { id?: string; testName: string; laterality: string | null; resultAt: string | Date | null; createdAt: string | Date };
+type OrderLike = { id?: string; testName: string; laterality: string | null; resultAt: string | Date | null; createdAt: string | Date; doctorNotes?: string | null };
 
 export function invListFromOrders(orders: OrderLike[]): DischargeInvestigation[] {
   return orders.map((o, i) => ({
     id: o.id ?? `o${i}`, test: o.testName, eye: o.laterality ?? "",
     ordered: istDay(o.createdAt), received: o.resultAt ? istDay(o.resultAt) : "",
+    ...(o.doctorNotes?.trim() ? { note: o.doctorNotes.trim() } : {}),
   }));
+}
+
+/**
+ * The operation's events, as the OT notes wrote them ("Reason: ...", "At step: ..." on their own lines), split
+ * into named details; anything typed by hand besides them is in `other`.
+ */
+export function parseEvents(text: string): { eventful: boolean; facts: { label: string; value: string }[]; other: string[] } {
+  const facts: { label: string; value: string }[] = [];
+  const other: string[] = [];
+  for (const l of text.split("\n").map((x) => x.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean)) {
+    const m = l.match(/^(Reason|At step|Intra-op management|Post-op management)\s*:\s*(.+)$/i);
+    if (m) facts.push({ label: m[1], value: m[2] });
+    else if (!/^(uneventful|none)\.?$/i.test(l)) other.push(l);
+  }
+  return { eventful: facts.length > 0 || other.length > 0, facts, other };
 }
 
 /** Older drafts listed investigations as text lines; move them into the table. */
@@ -408,12 +433,35 @@ export function normalizeDischarge(s: DischargeData, orders: OrderLike[]): Disch
   return { ...s, invList: invListFromOrders(orders), investigations: auto ? "" : s.investigations };
 }
 
+/**
+ * An unsigned summary opened again: what is typed in it stays as it was left, while what is only read from the
+ * file (diagnosis, history, the procedure and its events, the date) follows the file as it is now.
+ */
+export function reopenDischarge(saved: DischargeData, file: DischargeData, orders: OrderLike[]): DischargeData {
+  const s = normalizeDischarge(saved, orders);
+  const p = { ...s.procedure };
+  for (const k of Object.keys(p) as (keyof typeof p)[]) p[k] = file.procedure[k] || p[k];
+  return {
+    ...s,
+    dischargeDate: file.dischargeDate,
+    consultant: file.consultant || s.consultant,
+    diagnosis: file.diagnosis || s.diagnosis,
+    complaints: file.complaints || s.complaints,
+    history: file.history || s.history,
+    allergies: file.allergies || s.allergies,
+    procedure: p,
+  };
+}
+
 export interface DischargeMed {
   name: string; dose: string; eye: string; frequency: string; duration: string;
   route?: string;
   /** Instructions, with the tapering steps as "Tapering: a → b" (same as the EMR plan). */
   instructions?: string;
 }
+
+/** The Ophthal tab at the time of admission: from the visit of admission, a doctor's note of that day, or the last visit before it. */
+export interface AdmissionOphthal { from: "visit" | "note" | "earlier"; at: string; data: Record<string, unknown> }
 
 export interface DischargeData {
   v: 2;
@@ -438,10 +486,18 @@ export interface DischargeData {
   warning: string;
   followUpDate: string;           // yyyy-mm-dd
   followUpNote: string;
+  /** Additional notes typed before signing; signing moves them to the admission. */
+  remarks?: string;
   /** Which tabs and sections the summary has (the doctor can remove and add them). */
   layout?: DischargeLayout;
-  /** The latest EMR visit's summary in the Clinical tab: Short, Long, or Custom (the ticked EMR sections). */
+  /** Only in summaries signed while they still had it: the latest EMR visit's summary, Short, Long, or Custom (the ticked EMR sections). */
   emrSummary?: DischargeEmrSummary;
+  /** Signed after the Ophthal summary was taken out of the discharge summary. */
+  noOphthal?: boolean;
+  /** Examination on admission, kept as it was when the summary was signed. Missing: signed before it replaced `findings`. */
+  admissionOphthal?: AdmissionOphthal | null;
+  /** Condition at discharge, kept the same way. Missing: signed before it replaced `condition` and the note summary. */
+  dischargeOphthal?: DischargeOphthal | null;
   /** Condition at discharge: how the last doctor's note is shown (Short, Long or the prose Summary). */
   conditionSummary?: NoteSummaryMode;
 }
@@ -449,6 +505,10 @@ export interface DischargeData {
 export type NoteSummaryMode = "short" | "long" | "summary";
 /** The last doctor's note before discharge (a signed note with its own copy of the EMR). */
 export interface LastDoctorNote { at: string; by: string; copy: EmrCopy }
+/** The Ophthal part of the latest doctor's note: the condition at discharge. */
+export interface DischargeOphthal { at: string; by: string; data: Record<string, unknown> }
+export const ophthalOfNote = (n: LastDoctorNote | null | undefined): DischargeOphthal | null =>
+  n ? { at: n.at, by: n.by, data: onlyOphthal(n.copy.visit) } : null;
 
 /** Medicines, advice and follow-up as the last doctor's note left them (only the parts it has). */
 export function fromLastNote(copy: EmrCopy): Partial<Pick<DischargeData, "meds" | "advice" | "followUpDate" | "followUpNote">> {
@@ -466,6 +526,16 @@ export function fromLastNote(copy: EmrCopy): Partial<Pick<DischargeData, "meds" 
   return out;
 }
 
+/**
+ * An unsigned summary with the latest doctor's note's plan: its medicines, advice and follow-up replace what the
+ * summary holds, also where the note has none. Without a signed note the summary's own stay.
+ */
+export function withLastNote(d: DischargeData, note: LastDoctorNote | null | undefined): DischargeData {
+  if (!note) return d;
+  const p = fromLastNote(note.copy);
+  return { ...d, meds: p.meds ?? [], advice: p.advice ?? "", followUpDate: p.followUpDate ?? "", followUpNote: p.followUpNote ?? "" };
+}
+
 export type EmrSummaryMode = "short" | "long" | "custom";
 export interface DischargeEmrSummary { mode: EmrSummaryMode; sections: string[] }
 
@@ -479,11 +549,11 @@ export const DISCHARGE_SECTIONS: Record<string, { title: string; about: string }
   discharge: { title: "Discharge", about: "Date, consultant and type of discharge" },
   diagnosis: { title: "Diagnosis and complaints", about: "Diagnosis, complaints, history, allergies" },
   emrSummary: { title: "Ophthal summary", about: "Short, long or custom summary of the latest visit's Ophthal tab" },
-  exam: { title: "Examination on admission", about: "Vision, IOP, anterior and posterior segment" },
+  exam: { title: "Examination on admission", about: "The Ophthal tab at the time of admission" },
   investigations: { title: "Investigations", about: "Tests ordered and their reports" },
   procedure: { title: "Procedure", about: "Surgery, anaesthesia, implant, surgeon" },
   course: { title: "Course in hospital", about: "The stay as a timeline" },
-  condition: { title: "Condition at discharge", about: "General condition" },
+  condition: { title: "Condition at discharge", about: "The Ophthal part of the latest doctor's note" },
   meds: { title: "Medicines on discharge", about: "From the last doctor's note" },
   advice: { title: "Advice", about: "Care, diet and warning signs" },
   followup: { title: "Follow-up", about: "Review date and reason" },
@@ -491,7 +561,7 @@ export const DISCHARGE_SECTIONS: Record<string, { title: string; about: string }
 };
 export const DEFAULT_DISCHARGE_TABS: DischargeLayout["tabs"] = [
   { id: "t-discharge", name: "Discharge", sections: ["discharge", "diagnosis"] },
-  { id: "t-clinical", name: "Clinical", sections: ["emrSummary", "exam", "investigations"] },
+  { id: "t-clinical", name: "Clinical", sections: ["exam", "investigations"] },
   { id: "t-course", name: "Procedure & course", sections: ["procedure", "course", "condition"] },
   { id: "t-meds", name: "Medicines & follow-up", sections: ["meds", "advice", "followup", "signoff"] },
 ];
@@ -512,6 +582,9 @@ const SECTION_EMPTY: Record<string, Partial<DischargeData>> = {
 };
 /** The ids of the sections that are in some tab. */
 export const placedSections = (l: DischargeLayout) => new Set(l.tabs.flatMap((t) => t.sections));
+/** The Ophthal summary is no longer part of the discharge summary; one signed with it keeps it, as it was signed. */
+export const showsOphthal = (s: DischargeData, signed: boolean) =>
+  signed && !s.noOphthal && (!s.layout || placedSections(s.layout).has("emrSummary"));
 /** The summary as printed: sections that were removed leave no trace. */
 export function applyLayout(s: DischargeData): DischargeData {
   if (!s.layout) return s;
